@@ -24,9 +24,26 @@ const today = () => new Date().toISOString().slice(0, 10);
 /** How a unit reads in the list: the serial, or "Not recorded" when the unit has none yet. */
 export const unitLabel = (u: Pick<DirectUnitOption, "serialNo" | "model">) => `${u.serialNo ?? "Not recorded"} - ${u.model}`;
 
+/** The customer's units grouped by site, one entry per site, labelled by the site's address (the serials are added only when two sites read the same). */
+export function groupBySite(units: DirectUnitOption[]): { siteId: string; label: string; units: DirectUnitOption[] }[] {
+  const groups = new Map<string, { siteId: string; base: string; units: DirectUnitOption[] }>();
+  for (const u of units) {
+    if (!u.site) continue;
+    const g = groups.get(u.site.id) ?? { siteId: u.site.id, base: u.site.address?.trim() || u.site.name?.trim() || "Address not recorded", units: [] };
+    g.units.push(u);
+    groups.set(u.site.id, g);
+  }
+  const list = [...groups.values()];
+  return list.map((g) => ({
+    siteId: g.siteId,
+    units: g.units,
+    label: list.filter((o) => o.base === g.base).length > 1 ? `${g.base} (${g.units.map((u) => u.serialNo ?? "no serial").join(", ")})` : g.base,
+  }));
+}
+
 /**
  * "+ New Service Report": record a visit directly against a Customer and one of their RECD units (DG), without a ticket or AMC order.
- * Only the customer and the unit are chosen here. The Site is READ-ONLY and comes from the unit; the server derives the customer, site and serial
+ * The customer and the address (site) are chosen here, then the unit when the site has more than one. The server derives the customer, site and serial
  * from the unit again and refuses a mismatch, so this form cannot save an unrelated combination. The report is saved as a draft; it is submitted
  * for the customer's signature on the next screen, exactly like a ticket or AMC report.
  */
@@ -35,6 +52,7 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
   const [customers, setCustomers] = useState<CustomerOption[] | null>(null);
   const [customerId, setCustomerId] = useState("");
   const [units, setUnits] = useState<DirectUnitOption[] | null>(null);
+  const [siteId, setSiteId] = useState("");
   const [unitId, setUnitId] = useState("");
   const [form, setForm] = useState({ visitDate: today(), workPerformed: "", findings: "", resolution: "", partsUsed: "", remarks: "" });
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -52,6 +70,7 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
 
   function chooseCustomer(id: string) {
     setCustomerId(id);
+    setSiteId("");
     setUnitId("");
     setUnits(null);
     setError(null);
@@ -64,7 +83,18 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
       });
   }
 
-  const unit = units?.find((u) => u.id === unitId) ?? null;
+  // Customer -> Address -> unit. Every unit belongs to exactly one site, so the addresses offered are the customer's own sites (one entry per site) and the
+  // equipment shown is that of the unit at the chosen site. A site with a single unit selects it; a site with several units asks which one - it never guesses.
+  const siteGroups = groupBySite(units ?? []);
+  const siteUnits = (units ?? []).filter((u) => u.site?.id === siteId);
+  function chooseSite(id: string) {
+    setSiteId(id);
+    setError(null);
+    const here = (units ?? []).filter((u) => u.site?.id === id);
+    setUnitId(here.length === 1 ? here[0].id : "");
+  }
+
+  const unit = units?.find((u) => u.id === unitId && u.site?.id === siteId) ?? null;
   const blocked = !!unit?.openDirectReport;
   const missing = !customerId || !unitId || !form.visitDate;
 
@@ -89,7 +119,7 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold">New service report</h2>
-          <p className="text-[11px] text-gray-500">Choose the customer and the DG (RECD unit). The site is filled in from the unit. The report is saved as a draft, then submitted for the customer&apos;s signature.</p>
+          <p className="text-[11px] text-gray-500">Choose the customer and one DG (RECD unit). The data is filled in from the unit. The report is saved as a draft, then submitted for the customer&apos;s signature.</p>
         </div>
         <button type="button" onClick={onClose} className="text-xs font-medium text-gray-500 hover:underline">Cancel</button>
       </div>
@@ -106,52 +136,43 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
           {customers && customers.length === 0 && !loadError && <p className="mt-1 text-[11px] text-amber-600">There is no customer with an active RECD unit that you may report on.</p>}
         </div>
         <div>
-          <label className="block text-xs font-medium text-gray-500 mb-1">DG / RECD unit</label>
-          <select required disabled={!customerId} className="field w-full" value={unitId} onChange={(e) => setUnitId(e.target.value)} data-testid="direct-unit-select" aria-label="DG / RECD unit">
-            <option value="">{!customerId ? "Choose a customer first" : units === null ? "Loading units…" : "Choose a unit…"}</option>
-            {(units ?? []).map((u) => <option key={u.id} value={u.id}>{unitLabel(u)}</option>)}
+          <label className="block text-xs font-medium text-gray-500 mb-1">Address</label>
+          <select required disabled={!customerId} className="field w-full" value={siteId} onChange={(e) => chooseSite(e.target.value)} data-testid="direct-address-select" aria-label="Address">
+            <option value="">{!customerId ? "Select / Enter Address" : units === null ? "Loading addresses…" : "Select / Enter Address"}</option>
+            {siteGroups.map((g) => <option key={g.siteId} value={g.siteId}>{g.label}</option>)}
           </select>
           {customerId && units && units.length === 0 && <p className="mt-1 text-[11px] text-amber-600">This customer has no active RECD unit at a site you may report on.</p>}
         </div>
       </div>
 
-      {unit && (
-        <dl className="grid gap-x-6 gap-y-2 rounded-lg bg-gray-50 p-3 text-sm sm:grid-cols-2" data-testid="direct-site-card">
-          <div>
-            <dt className="text-xs text-gray-500">Site (from the selected unit)</dt>
-            <dd className="font-medium text-gray-800" data-testid="direct-site-name">{unit.site?.name ?? "-"}</dd>
-            <dd className="text-xs text-gray-500">{unit.site?.address ?? ""}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-gray-500">DG / RECD</dt>
-            <dd className="font-medium text-gray-800">{[unit.site?.dgModel, unit.site?.dgCapacityKva != null ? `${unit.site.dgCapacityKva} kVA` : null].filter(Boolean).join(", ") || "-"}</dd>
-            <dd className="text-xs text-gray-500" data-testid="direct-serial">Serial: {unit.serialNo ?? "Not recorded"} · {unit.model}</dd>
-          </div>
-        </dl>
+      {/* A site with several units: say which one (never guessed). */}
+      {siteId && siteUnits.length > 1 && (
+        <div>
+          <label className="block text-xs font-medium text-gray-500 mb-1">DG / RECD unit</label>
+          <select required className="field w-full" value={unitId} onChange={(e) => setUnitId(e.target.value)} data-testid="direct-unit-select" aria-label="DG / RECD unit">
+            <option value="">Choose a unit at this address…</option>
+            {siteUnits.map((u) => <option key={u.id} value={u.id}>{unitLabel(u)}</option>)}
+          </select>
+        </div>
       )}
 
-      {/* Equipment details of the SELECTED unit, read-only (they come from the saved order/unit; staff do not retype them). */}
-      <div data-testid="direct-equipment">
-        <p className="mb-1 text-xs font-semibold text-gray-600">Equipment details</p>
-        {!unit ? (
-          <p className="rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-500" data-testid="direct-equipment-empty">Choose a customer and a unit to see its equipment details.</p>
-        ) : (
-          <>
-            <dl className="grid grid-cols-1 gap-x-6 gap-y-2 rounded-lg bg-gray-50 p-3 text-sm sm:grid-cols-2">
-              {([
-                ["RECD Unit", unit.equipment.recdUnit, "recd-unit", "DG Make", unit.equipment.dgMake, "dg-make"],
-                ["RECD Model No", unit.equipment.recdModelNo, "recd-model", "DG Model No", unit.equipment.dgModelNo, "dg-model"],
-                ["RECD Serial No", unit.equipment.recdSerialNo, "recd-serial", "DG Serial No", unit.equipment.dgSerialNo, "dg-serial"],
-              ] as const).map(([lKey, lVal, lId, rKey, rVal, rId]) => (
-                <div key={lId} className="contents">
-                  <div><dt className="text-xs text-gray-500">{lKey}</dt><dd className="font-medium text-gray-800 break-words" data-testid={`direct-eq-${lId}`}>{lVal || "Not recorded"}</dd></div>
-                  <div><dt className="text-xs text-gray-500">{rKey}</dt><dd className="font-medium text-gray-800 break-words" data-testid={`direct-eq-${rId}`}>{rVal || "Not recorded"}</dd></div>
-                </div>
-              ))}
-            </dl>
-            {Object.values(unit.equipment).every((v) => !v) && <p className="mt-1 text-[11px] text-amber-600" data-testid="direct-equipment-none">No equipment details were saved for this unit.</p>}
-          </>
-        )}
+      {/* The six equipment details of the SELECTED site / unit, read-only (they come from the saved order; staff do not retype them). Empty ones keep the placeholder wording. */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6" role="group" aria-label="Equipment details" data-testid="direct-equipment">
+        {([
+          ["RECD Unit", unit?.equipment.recdUnit, "Select RECD Unit", "recd-unit"],
+          ["RECD Model No", unit?.equipment.recdModelNo, "Enter RECD Model No", "recd-model"],
+          ["RECD Serial No", unit?.equipment.recdSerialNo, "Enter RECD Serial No", "recd-serial"],
+          ["DG Make", unit?.equipment.dgMake, "Select DG Make", "dg-make"],
+          ["DG Serial No", unit?.equipment.dgSerialNo, "Enter DG Serial No", "dg-serial"],
+          ["DG Model No", unit?.equipment.dgModelNo, "Enter DG Model No", "dg-model"],
+        ] as const).map(([label, value, placeholder, id]) => (
+          <div key={id} className="min-w-0">
+            <label className="block text-xs font-medium text-gray-500 mb-1">{label}</label>
+            <div role="textbox" aria-readonly="true" aria-label={label} className="field w-full bg-gray-50 min-h-[2.5rem] break-words" data-testid={`direct-eq-${id}`}>
+              {value ? <span className="text-gray-800">{value}</span> : <span className="text-gray-400">{placeholder}</span>}
+            </div>
+          </div>
+        ))}
       </div>
 
       {unit?.openTicket && (

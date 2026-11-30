@@ -231,20 +231,19 @@ test("Service Reports page: a + New Service Report button (only for staff who ma
   assert.match(allReports, /reportKindLabel\(r\.kind\)/, "direct, ticket and AMC rows are labelled");
 });
 
-test("direct form: customer first, then that customer's DG; the Site is read-only and comes from the unit; nothing but the unit (and the customer as a cross-check) is sent", () => {
+test("direct form: customer first, then the Address (site) and that site's DG; the site is only a filter - nothing but the unit (and the customer as a cross-check) is sent", () => {
   assert.ok(directForm.includes('"/service-reports/direct-options"'));
   assert.ok(directForm.includes("/service-reports/direct-options?customerId=${encodeURIComponent(id)}"), "units are loaded for the chosen customer only");
   assert.match(directForm, /data-testid="direct-customer-select"/);
-  assert.match(directForm, /data-testid="direct-unit-select"/);
-  assert.match(directForm, /disabled=\{!customerId\}/, "no unit can be chosen before a customer");
-  assert.match(directForm, /setUnitId\(""\)/, "changing the customer clears the unit, so no mismatched pair survives");
-  assert.match(directForm, /data-testid="direct-site-card"/);
-  assert.match(directForm, /Site \(from the selected unit\)/);
-  assert.doesNotMatch(directForm, /<select[^>]*siteId|setSiteId|name="siteId"/, "there is no Site input: it is derived");
+  assert.match(directForm, /data-testid="direct-address-select"/);
+  assert.match(directForm, /data-testid="direct-unit-select"/, "a site with several units still asks which DG");
+  assert.match(directForm, /disabled=\{!customerId\}/, "no address can be chosen before a customer");
+  assert.match(directForm, /setSiteId\(""\);\s*setUnitId\(""\);/, "changing the customer clears the address and the unit, so no mismatched pair survives");
+  assert.match(directForm, /u\.id === unitId && u\.site\?\.id === siteId/, "the unit shown always belongs to the chosen address");
   assert.match(directForm, /Not recorded/, "a unit with no serial reads 'Not recorded'");
   const body = directForm.split(/\r?\n/).find((l) => l.includes("JSON.stringify({ customerId, unitId")) ?? "";
   assert.ok(body, "the create call is present");
-  assert.doesNotMatch(body, /siteId|serial|status|kind/i);
+  assert.doesNotMatch(body, /siteId|serial|status|kind/i, "the site is derived by the server, never sent");
   assert.match(directForm, /method: "POST"/);
   assert.ok(directForm.includes("router.push(`/service-reports/${created.id}`)"), "the draft opens on the existing report screen, where it is submitted");
 });

@@ -33,25 +33,38 @@ test("New Order: the values are sent with the order (RECD details per unit, DG d
   assert.match(orders, /setUnitModels\(\[""\]\);\s*setUnitNames\(\[""\]\);/);
 });
 
-test("Service Report form: equipment shown read-only (no inputs) under the customer / unit / site, before the visit date, RECD left and DG right", () => {
-  const eq = report.slice(report.indexOf('data-testid="direct-equipment"'), report.indexOf("{unit?.openTicket"));
-  assert.ok(report.indexOf('data-testid="direct-site-card"') < report.indexOf('data-testid="direct-equipment"'), "after the customer / unit / site block");
-  assert.ok(report.indexOf('data-testid="direct-equipment"') < report.indexOf("Service visit date"), "before the service visit date");
-  assert.equal((eq.match(/<(input|select|textarea)\b/g) ?? []).length, 0, "read-only: nothing to type");
-  const order = ['"RECD Unit"', '"DG Make"', '"RECD Model No"', '"DG Model No"', '"RECD Serial No"', '"DG Serial No"'].map((l) => eq.indexOf(l));
-  assert.ok(order.every((i) => i > 0));
-  assert.deepEqual([...order].sort((a, b) => a - b), order, "RECD Unit | DG Make, RECD Model No | DG Model No, RECD Serial No | DG Serial No");
-  assert.match(eq, /sm:grid-cols-2/);
+test("Service Report form: Customer | Address first, then the six equipment details in one row, then the visit date and the remaining fields", () => {
+  const at = (needle: string) => report.indexOf(needle);
+  const order = [
+    'data-testid="direct-customer-select"', 'data-testid="direct-address-select"', 'data-testid="direct-equipment"',
+    ">Service visit date<", "\"Work performed\"", "Findings / observations", "Resolution / outcome", "Parts used (optional)", "Remarks (optional)", 'data-testid="direct-report-save"',
+  ].map(at);
+  assert.ok(order.every((i) => i > 0), `all found: ${order}`);
+  assert.deepEqual([...order].sort((x, y) => x - y), order, "Customer, Address, equipment, visit date, then the existing fields, then Save draft");
+  assert.ok(at('data-testid="direct-address-select"') < at('data-testid="direct-equipment"'), "the equipment is never above Customer / Address");
 });
 
-test("Service Report form: empty states, and the equipment comes from the selected unit (not hardcoded)", () => {
-  assert.match(report, /Choose a customer and a unit to see its equipment details\./);
-  assert.match(report, /No equipment details were saved for this unit\./);
-  assert.match(report, /\{lVal \|\| "Not recorded"\}/);
-  assert.match(report, /unit\.equipment\.recdUnit/);
-  assert.match(report, /const unit = units\?\.find\(\(u\) => u\.id === unitId\) \?\? null;/, "the unit is still chosen explicitly - the form never guesses one");
-  // saving still sends only the customer and the unit (plus the typed report fields) - the server derives site and serial
-  assert.match(report, /JSON\.stringify\(\{ customerId, unitId, \.\.\.form \}\)/);
+test("Service Report form: the six details, in the reference order, as read-only boxes with the reference placeholders (no inputs, nothing to type)", () => {
+  const eq = report.slice(report.indexOf('data-testid="direct-equipment"'), report.indexOf("{unit?.openTicket"));
+  const labels = ['"RECD Unit"', '"RECD Model No"', '"RECD Serial No"', '"DG Make"', '"DG Serial No"', '"DG Model No"'].map((l) => eq.indexOf(l));
+  assert.ok(labels.every((i) => i > 0), `labels: ${labels}`);
+  assert.deepEqual([...labels].sort((x, y) => x - y), labels, "RECD Unit, RECD Model No, RECD Serial No, DG Make, DG Serial No, DG Model No");
+  for (const ph of ["Select RECD Unit", "Enter RECD Model No", "Enter RECD Serial No", "Select DG Make", "Enter DG Serial No", "Enter DG Model No"]) assert.ok(eq.includes(ph), ph);
+  assert.equal((eq.match(/<(input|select|textarea)\b/g) ?? []).length, 0, "read-only");
+  assert.match(report, /grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6" role="group" aria-label="Equipment details"/, "one row of six on a wide screen");
+  assert.ok(report.includes("grid grid-cols-2 gap-3"), "two columns on a phone, so nothing overflows");
+  assert.ok(eq.includes("unit?.equipment.recdUnit") && eq.includes("unit?.equipment.dgModelNo"), "the values come from the selected unit, not hardcoded");
+});
+
+test("Service Report form: the Address is a dropdown of the customer's own sites; the unit follows from it and is only asked when the site has several", () => {
+  assert.match(report, /Select \/ Enter Address/);
+  assert.match(report, /\{siteGroups\.map\(\(g\) => <option key=\{g\.siteId\} value=\{g\.siteId\}>\{g\.label\}<\/option>\)\}/);
+  assert.match(report, /setUnitId\(here\.length === 1 \? here\[0\]\.id : ""\)/, "one unit at the site selects it; several leave it empty until the user chooses");
+  assert.match(report, /\{siteId && siteUnits\.length > 1 && \(/, "the unit picker only appears for a site with several units");
+  assert.match(report, /const unit = units\?\.find\(\(u\) => u\.id === unitId && u\.site\?\.id === siteId\) \?\? null;/, "a unit of another site can never be shown");
+  assert.match(report, /setSiteId\(""\);\s*setUnitId\(""\);/, "changing the customer clears the address and the unit");
+  assert.match(report, /JSON\.stringify\(\{ customerId, unitId, \.\.\.form \}\)/, "saving still sends the customer and the unit; the server derives the site and serial");
+  assert.match(report, /Choose the customer and one DG \(RECD unit\)\. The data is filled in from the unit\./, "the reference wording");
 });
 
 test("saved Service Report detail page: the six details in a RECD | DG grid, shown only when the report has them (older reports render as before)", () => {
