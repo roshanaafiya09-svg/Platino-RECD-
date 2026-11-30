@@ -333,6 +333,9 @@ model Site {
   // Structure / scaffold module - schema ready now, no UI behind it until Phase 2.
   dgCapacityKva          Decimal?       @db.Decimal(10, 2)
   dgModel                String?
+  /// DG make and serial number, typed on the New Order form (all optional text; DG model reuses dgModel above).
+  dgMake                 String?
+  dgSerialNo             String?
   structureTypeId        String?
   structureType          StructureType? @relation(fields: [structureTypeId], references: [id])
   structureDimensions    Json?
@@ -933,6 +936,9 @@ model RecdUnit {
   lineItem   OrderLineItem? @relation(fields: [lineItemId], references: [id], onDelete: SetNull)
   /// active | retired - see RECD_UNIT_STATUS. A retired unit keeps its serial reserved.
   status     String         @default("active")
+  /// Free-text equipment details typed on the New Order form (all optional; legacy units have none). The RECD serial is serialNo above.
+  recdModelNo    String?
+  recdUnitName   String?
   createdAt  DateTime       @default(now())
   updatedAt  DateTime       @updatedAt
 

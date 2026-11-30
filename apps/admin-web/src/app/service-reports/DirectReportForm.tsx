@@ -13,6 +13,8 @@ export interface DirectUnitOption {
   serialNo: string | null;
   model: string;
   site: { id: string; name: string | null; address: string | null; dgModel: string | null; dgCapacityKva: number | null } | null;
+  /** The equipment details saved with this unit and its site (typed on the New Order form); null = not entered. */
+  equipment: { recdUnit: string | null; recdModelNo: string | null; recdSerialNo: string | null; dgMake: string | null; dgModelNo: string | null; dgSerialNo: string | null };
   openTicket: { id: string; ticketNumber: string } | null;
   openDirectReport: { id: string; reportNumber: string } | null;
 }
@@ -127,6 +129,30 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
           </div>
         </dl>
       )}
+
+      {/* Equipment details of the SELECTED unit, read-only (they come from the saved order/unit; staff do not retype them). */}
+      <div data-testid="direct-equipment">
+        <p className="mb-1 text-xs font-semibold text-gray-600">Equipment details</p>
+        {!unit ? (
+          <p className="rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-500" data-testid="direct-equipment-empty">Choose a customer and a unit to see its equipment details.</p>
+        ) : (
+          <>
+            <dl className="grid grid-cols-1 gap-x-6 gap-y-2 rounded-lg bg-gray-50 p-3 text-sm sm:grid-cols-2">
+              {([
+                ["RECD Unit", unit.equipment.recdUnit, "recd-unit", "DG Make", unit.equipment.dgMake, "dg-make"],
+                ["RECD Model No", unit.equipment.recdModelNo, "recd-model", "DG Model No", unit.equipment.dgModelNo, "dg-model"],
+                ["RECD Serial No", unit.equipment.recdSerialNo, "recd-serial", "DG Serial No", unit.equipment.dgSerialNo, "dg-serial"],
+              ] as const).map(([lKey, lVal, lId, rKey, rVal, rId]) => (
+                <div key={lId} className="contents">
+                  <div><dt className="text-xs text-gray-500">{lKey}</dt><dd className="font-medium text-gray-800 break-words" data-testid={`direct-eq-${lId}`}>{lVal || "Not recorded"}</dd></div>
+                  <div><dt className="text-xs text-gray-500">{rKey}</dt><dd className="font-medium text-gray-800 break-words" data-testid={`direct-eq-${rId}`}>{rVal || "Not recorded"}</dd></div>
+                </div>
+              ))}
+            </dl>
+            {Object.values(unit.equipment).every((v) => !v) && <p className="mt-1 text-[11px] text-amber-600" data-testid="direct-equipment-none">No equipment details were saved for this unit.</p>}
+          </>
+        )}
+      </div>
 
       {unit?.openTicket && (
         <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800" data-testid="direct-open-ticket-hint">

@@ -4,6 +4,7 @@
  * characters only - text in other scripts would not render; a font file would be needed for that).
  */
 import PDFDocument from "pdfkit";
+import type { ReportEquipment } from "./reportEquipment";
 
 /** AMC details printed on an AMC service report. */
 export interface AmcPdfInfo {
@@ -35,6 +36,8 @@ export interface ServiceReportPdfInput {
   recdModel: string | null;
   dgModel: string | null;
   dgCapacityKva: number | null;
+  /** The six equipment details (null for older reports / units without them: nothing extra is printed). */
+  equipment?: ReportEquipment | null;
   visitDate: Date;
   engineerName: string;
   workPerformed: string;
@@ -104,6 +107,15 @@ export function buildServiceReportPdf(r: ServiceReportPdfInput): Promise<Buffer>
       row("RECD serial number", r.recdSerial ?? (r.kind === "direct" ? "Not recorded" : null));
       row("RECD model", r.recdModel);
       row("DG", [r.dgModel, r.dgCapacityKva != null ? `${r.dgCapacityKva} kVA` : null].filter(Boolean).join(", ") || null);
+      if (r.equipment) {
+        const e = r.equipment;
+        row("RECD Unit", e.recdUnit ?? "Not recorded");
+        row("RECD Model No", e.recdModelNo ?? "Not recorded");
+        row("RECD Serial No", e.recdSerialNo ?? "Not recorded");
+        row("DG Make", e.dgMake ?? "Not recorded");
+        row("DG Model No", e.dgModelNo ?? "Not recorded");
+        row("DG Serial No", e.dgSerialNo ?? "Not recorded");
+      }
       row("Service visit date", dateOnly(r.visitDate));
       row("Engineer", r.engineerName);
 

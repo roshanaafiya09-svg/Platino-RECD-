@@ -93,13 +93,27 @@ function OrdersPageInner() {
     poNumber: "",
     poDate: "",
     allowDuplicatePo: false,
+    dgSerialNo: "",
+    dgModel: "",
+    dgMake: "",
   });
+  // RECD Model No and RECD Unit are typed per unit (same position as its serial); the DG details are typed once for the order's site.
+  const [unitModels, setUnitModels] = useState<string[]>([""]);
+  const [unitNames, setUnitNames] = useState<string[]>([""]);
   // One RECD serial per unit - the array is resized to `quantity` at render/submit time.
   const [serials, setSerials] = useState<string[]>([""]);
   const qty = Math.max(1, Math.min(50, parseInt(form.quantity, 10) || 1));
   const serialInputs = Array.from({ length: qty }, (_, i) => serials[i] ?? "");
   function setSerialAt(i: number, v: string) {
     setSerials((prev) => {
+      const next = Array.from({ length: qty }, (_, k) => prev[k] ?? "");
+      next[i] = v;
+      return next;
+    });
+  }
+
+  function setUnitText(setter: typeof setUnitModels, i: number, v: string) {
+    setter((prev) => {
       const next = Array.from({ length: qty }, (_, k) => prev[k] ?? "");
       next[i] = v;
       return next;
@@ -184,6 +198,11 @@ function OrdersPageInner() {
           poDate: form.poDate ? new Date(form.poDate).toISOString() : undefined,
           allowDuplicatePo: (canOverridePo && form.allowDuplicatePo) || undefined,
           recdSerials: serialInputs.map((v) => v.trim()),
+          // Typed equipment details: empty boxes are simply not saved.
+          recdUnitDetails: serialInputs.map((_, i) => ({ modelNo: (unitModels[i] ?? "").trim() || undefined, unitName: (unitNames[i] ?? "").trim() || undefined })),
+          dgSerialNo: form.dgSerialNo.trim() || undefined,
+          dgModel: form.dgModel.trim() || undefined,
+          dgMake: form.dgMake.trim() || undefined,
           orderDate: new Date(form.orderDate).toISOString(),
           plannedExhaustHookupType: form.plannedExhaustHookupType,
         }),
@@ -206,8 +225,13 @@ function OrdersPageInner() {
         poNumber: "",
         poDate: "",
         allowDuplicatePo: false,
+        dgSerialNo: "",
+        dgModel: "",
+        dgMake: "",
       }));
       setSerials([""]);
+      setUnitModels([""]);
+      setUnitNames([""]);
       load();
     } catch (err) {
       // Best effort and safe: the API refuses to delete a customer / product that has any order, so this can only remove what this attempt made.
@@ -437,24 +461,51 @@ function OrdersPageInner() {
               </label>
               )}
 
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">RECD serial number{qty > 1 ? "s (one per unit)" : ""}</label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {/* Equipment: RECD details on the left (one block per unit), the DG's details on the right (one DG per order/site). All typed text. */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3" data-testid="order-equipment">
+                <div className="space-y-3">
                   {serialInputs.map((v, i) => (
-                    <input
-                      key={i}
-                      required
-                      minLength={3}
-                      maxLength={40}
-                      placeholder={qty > 1 ? `Unit ${i + 1} serial` : "Serial number"}
-                      className="field w-full font-mono"
-                      value={v}
-                      onChange={(e) => setSerialAt(i, e.target.value)}
-                      data-testid={`order-serial-${i}`}
-                    />
+                    <div key={i} className={qty > 1 ? "space-y-3 rounded-lg border border-gray-200 p-3" : "space-y-3"}>
+                      {qty > 1 && <p className="text-xs font-semibold text-gray-600">RECD unit {i + 1}</p>}
+                      <div>
+                        <label className="block text-xs font-medium text-gray-500 mb-1">RECD serial number</label>
+                        <input
+                          required
+                          minLength={3}
+                          maxLength={40}
+                          placeholder="Serial number"
+                          className="field w-full font-mono"
+                          value={v}
+                          onChange={(e) => setSerialAt(i, e.target.value)}
+                          data-testid={`order-serial-${i}`}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-gray-500 mb-1">RECD Model No</label>
+                        <input type="text" maxLength={120} placeholder="RECD model no" className="field w-full" value={unitModels[i] ?? ""} onChange={(e) => setUnitText(setUnitModels, i, e.target.value)} data-testid={`order-recd-model-${i}`} />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-gray-500 mb-1">RECD Unit</label>
+                        <input type="text" maxLength={120} placeholder="RECD unit" className="field w-full" value={unitNames[i] ?? ""} onChange={(e) => setUnitText(setUnitNames, i, e.target.value)} data-testid={`order-recd-unit-${i}`} />
+                      </div>
+                    </div>
                   ))}
                 </div>
-                <p className="mt-1 text-[11px] text-gray-400">Each physical RECD has its own unique serial number - it can never be reused.</p>
+                <div className="space-y-3 sm:self-start">
+                  <div>
+                    <label className="block text-xs font-medium text-gray-500 mb-1">DG Serial No</label>
+                    <input type="text" maxLength={120} placeholder="DG serial no" className="field w-full font-mono" value={form.dgSerialNo} onChange={(e) => setForm({ ...form, dgSerialNo: e.target.value })} data-testid="order-dg-serial" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-500 mb-1">DG Model No</label>
+                    <input type="text" maxLength={120} placeholder="DG model no" className="field w-full" value={form.dgModel} onChange={(e) => setForm({ ...form, dgModel: e.target.value })} data-testid="order-dg-model" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-500 mb-1">DG Make</label>
+                    <input type="text" maxLength={120} placeholder="DG make" className="field w-full" value={form.dgMake} onChange={(e) => setForm({ ...form, dgMake: e.target.value })} data-testid="order-dg-make" />
+                  </div>
+                </div>
+                <p className="text-[11px] text-gray-400 sm:col-span-2">Each physical RECD has its own unique serial number - it can never be reused.{qty > 1 ? " With several units, enter the RECD details for each unit; the DG details are entered once." : ""}</p>
               </div>
 
               <div>

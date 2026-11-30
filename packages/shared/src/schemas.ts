@@ -102,6 +102,12 @@ export const googleLoginSchema = z.object({
   credential: z.string().min(1),
 });
 
+/** Free-text equipment detail typed on the New Order form: trimmed, optional, empty means "not entered". */
+const equipmentText = z.string().trim().max(120).optional();
+
+/** The typed RECD details of ONE unit (same position as its serial in recdSerials). */
+export const recdUnitDetailSchema = z.object({ modelNo: equipmentText, unitName: equipmentText });
+
 export const createOrderSchema = z.object({
   customerId: z.string(),
   productId: z.string(),
@@ -120,12 +126,21 @@ export const createOrderSchema = z.object({
   allowDuplicatePo: z.boolean().optional(),
   /** One serial per physical RECD: exactly `quantity` of them. */
   recdSerials: z.array(recdSerialSchema),
+  /** Optional RECD Model No / RECD Unit per unit, in the same order as recdSerials. */
+  recdUnitDetails: z.array(recdUnitDetailSchema).optional(),
+  /** Optional DG details of the site (one DG per order/site). */
+  dgSerialNo: equipmentText,
+  dgModel: equipmentText,
+  dgMake: equipmentText,
 }).superRefine((v, ctx) => {
   if (v.recdSerials.length !== v.quantity) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["recdSerials"], message: `Enter ${v.quantity} RECD serial number(s) - one per unit` });
   }
   if (new Set(v.recdSerials).size !== v.recdSerials.length) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["recdSerials"], message: "Duplicate serial numbers in this order" });
+  }
+  if (v.recdUnitDetails && v.recdUnitDetails.length !== v.quantity) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["recdUnitDetails"], message: `Give the RECD details for all ${v.quantity} unit(s), or none` });
   }
 });
 

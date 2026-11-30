@@ -81,6 +81,8 @@ ordersRouter.post("/", requirePermission(PERMISSION_KEY.MANAGE_ORDERS), async (r
       poNumber: data.poNumber,
       poDate: data.poDate,
       serials: data.recdSerials,
+      unitDetails: data.recdUnitDetails,
+      dg: { serialNo: data.dgSerialNo, model: data.dgModel, make: data.dgMake },
       salesEngineerId: req.auth!.userId,
       allowDuplicatePo: data.allowDuplicatePo,
       roleKey: req.auth!.roleKey,

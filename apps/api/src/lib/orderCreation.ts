@@ -133,6 +133,9 @@ export interface NewOrderInput {
   poNumber: string;
   poDate?: string;
   serials: string[];
+  /** Optional typed RECD details per unit (same order as `serials`) and DG details for the site. Empty / missing means "not entered". */
+  unitDetails?: { modelNo?: string; unitName?: string }[];
+  dg?: { serialNo?: string; model?: string; make?: string };
   salesEngineerId: string;
   /** The caller asked to allow a duplicate PO (honoured only for administrator roles). */
   allowDuplicatePo?: boolean;
@@ -164,12 +167,16 @@ export async function createNewOrder(input: NewOrderInput) {
           poDate: input.poDate ? new Date(input.poDate) : undefined,
           poDuplicateFlag,
           salesEngineerId: input.salesEngineerId,
-          site: { create: { currentStageId: firstStage.id } },
+          site: { create: { currentStageId: firstStage.id, dgSerialNo: input.dg?.serialNo || undefined, dgModel: input.dg?.model || undefined, dgMake: input.dg?.make || undefined } },
         },
         include: { site: true },
       });
       await tx.recdUnit.createMany({
-        data: input.serials.map((serialNo) => ({ serialNo, orderId: created.id, siteId: created.site?.id, productId: input.productId })),
+        data: input.serials.map((serialNo, i) => ({
+          serialNo, orderId: created.id, siteId: created.site?.id, productId: input.productId,
+          recdModelNo: input.unitDetails?.[i]?.modelNo || undefined,
+          recdUnitName: input.unitDetails?.[i]?.unitName || undefined,
+        })),
       });
       return created;
     }),

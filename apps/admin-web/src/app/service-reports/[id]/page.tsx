@@ -35,6 +35,8 @@ interface ReportDetail {
   customerName: string | null;
   site: { name: string | null; address: string | null; dgModel: string | null; dgCapacityKva: string | number | null } | null;
   unit: { serialNo: string | null; model: string | null } | null;
+  /** The six equipment details of the report's selected unit and site; null for older reports (nothing is shown). */
+  equipment: { recdUnit: string | null; recdModelNo: string | null; recdSerialNo: string | null; dgMake: string | null; dgModelNo: string | null; dgSerialNo: string | null } | null;
   permissions: { canEdit: boolean; canSubmit: boolean; canReopen: boolean; canCollectSignature: boolean };
 }
 
@@ -208,6 +210,25 @@ export default function ServiceReportPage() {
             <dd className="font-medium text-gray-800">{value || "-"}</dd>
           </div>
         ))}
+        {report.equipment && (
+          <div className="col-span-full" data-testid="report-equipment">
+            <dt className="mb-1 text-xs font-semibold text-gray-600">Equipment details</dt>
+            <dd>
+              <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+                {([
+                  ["RECD Unit", report.equipment.recdUnit, "DG Make", report.equipment.dgMake],
+                  ["RECD Model No", report.equipment.recdModelNo, "DG Model No", report.equipment.dgModelNo],
+                  ["RECD Serial No", report.equipment.recdSerialNo, "DG Serial No", report.equipment.dgSerialNo],
+                ] as const).map(([lk, lv, rk, rv]) => (
+                  <div key={lk} className="contents">
+                    <div><dt className="text-xs text-gray-500">{lk}</dt><dd className="font-medium text-gray-800 break-words" data-testid={`report-eq-${lk}`}>{lv || "Not recorded"}</dd></div>
+                    <div><dt className="text-xs text-gray-500">{rk}</dt><dd className="font-medium text-gray-800 break-words" data-testid={`report-eq-${rk}`}>{rv || "Not recorded"}</dd></div>
+                  </div>
+                ))}
+              </dl>
+            </dd>
+          </div>
+        )}
         <div>
           <dt className="text-xs text-gray-500">Service visit date</dt>
           <dd>
