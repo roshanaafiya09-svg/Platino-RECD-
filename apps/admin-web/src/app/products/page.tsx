@@ -26,6 +26,17 @@ interface Product {
   unitOfMeasure: string | null;
 }
 
+/**
+ * TEMPORARY: the "Technical details" section of the New Item popup (Model, Rating spec, Capacity, Warranty, Shape, Weight, Dimensions, Silencer Type) is
+ * hidden so the popup matches the reference picture exactly (Item Name, Item Code, Description, HSN/SAC, HSN/SAC No, Unit). NOTHING was deleted: the whole
+ * section is still below, behind this switch - set it to true to bring it back. The full version is also saved on the local branch
+ * keep/item-popup-with-technical-details.
+ *
+ * While it is hidden, a NEW item's Model is taken from its Item Code (the API still requires a Model and keeps it unique), and editing an item sends its
+ * existing Model and technical values back unchanged, so nothing already stored is altered.
+ */
+const SHOW_TECHNICAL_DETAILS = false;
+
 // Label styles of the New Item popup (local to this page).
 const LABEL = "mb-1 block text-sm font-semibold text-[#0f2a66]";
 const STAR = "text-red-500";
@@ -150,7 +161,7 @@ function ProductsPageInner() {
     try {
       const body = {
         name: form.name,
-        model: form.model,
+        model: form.model.trim() || (SHOW_TECHNICAL_DETAILS ? form.model : form.itemCode.trim()),
         ratingSpec: form.ratingSpec || undefined,
         capacityKva: form.capacityKva ? parseFloat(form.capacityKva) : undefined,
         warrantyMonths: form.warrantyMonths ? parseInt(form.warrantyMonths, 10) : undefined,
@@ -398,7 +409,8 @@ function ProductsPageInner() {
                 </div>
               </div>
 
-              {/* Existing technical fields stay available (the model, the default warranty and the capacity are used across the platform). */}
+              {/* Existing technical fields (the model, the default warranty and the capacity are used across the platform): kept here, switched off for now - see SHOW_TECHNICAL_DETAILS. */}
+              {SHOW_TECHNICAL_DETAILS && (
               <section className="space-y-3 border-t border-gray-200 pt-4" data-testid="item-technical-details">
                 <h4 className="text-sm font-bold" style={{ color: "#0f2a66" }}>Technical details</h4>
                 <div>
@@ -446,6 +458,7 @@ function ProductsPageInner() {
                   </select>
                 </div>
               </section>
+              )}
 
               {formError && <p className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2" role="alert" data-testid="item-popup-error">{formError}</p>}
 

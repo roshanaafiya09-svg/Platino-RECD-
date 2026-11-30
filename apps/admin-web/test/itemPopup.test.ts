@@ -100,3 +100,27 @@ test("other ways of creating an item are untouched: the Orders form still sends 
   const agent = read("apps/api/src/routes/agentConversations.ts");
   assert.match(agent, /case "create_product": \{[\s\S]{0,200}name: String\(input\.name\),\s*model: String\(input\.model\),/);
 });
+
+test("TEMPORARY: the Technical details section is switched OFF (the popup shows exactly the six fields of the reference picture) but ALL of its code is still in the file behind one switch", () => {
+  assert.match(page, /const SHOW_TECHNICAL_DETAILS = false;/, "off for now");
+  assert.match(page, /\{SHOW_TECHNICAL_DETAILS && \(\s*<section className="space-y-3 border-t border-gray-200 pt-4" data-testid="item-technical-details">/, "the section is rendered only when the switch is on");
+  // nothing was deleted: every technical field is still in the source behind the switch
+  const hidden = page.slice(page.indexOf("{SHOW_TECHNICAL_DETAILS && ("), page.indexOf("{formError &&"));
+  for (const needle of ["Technical details", 'placeholder="Model (unique)"', 'placeholder="Rating spec (optional)"', 'placeholder="Capacity (kVA)"', 'placeholder="Warranty (months)"', "Shape", 'placeholder="Weight (kg)"', "Dimensions", "Silencer Type"]) {
+    assert.ok(hidden.includes(needle), `still in the file: ${needle}`);
+  }
+  // the six picture fields are OUTSIDE the switch, so they are always shown
+  const before = page.slice(page.indexOf("{open && ("), page.indexOf("{SHOW_TECHNICAL_DETAILS && ("));
+  for (const id of ['id="item-name"', 'id="item-code"', 'id="item-description"', 'id="item-hsn-sac"', 'id="item-hsn-sac-no"', 'id="item-unit"']) assert.ok(before.includes(id), id);
+  assert.equal((before.match(/<(input|select|textarea)\b/g) ?? []).length, 6, "exactly the six fields of the picture while the section is off");
+  // the full version is documented as saved on a local branch
+  assert.match(page, /keep\/item-popup-with-technical-details/);
+});
+
+test("TEMPORARY: while the section is hidden a NEW item's Model comes from its Item Code (the API still requires a unique Model); an edit sends the existing values back unchanged", () => {
+  assert.match(page, /model: form\.model\.trim\(\) \|\| \(SHOW_TECHNICAL_DETAILS \? form\.model : form\.itemCode\.trim\(\)\),/);
+  // an item being edited is loaded with its own Model and technical values, so saving it does not alter them
+  for (const f of ["model: p.model,", "warrantyMonths: p.warrantyMonths != null ? String(p.warrantyMonths) : \"\"", "capacityKva: p.capacityKva ?? \"\"", "shape: p.shape ?? \"\"", "silencerType: p.silencerType != null ? String(p.silencerType) : \"\""]) assert.ok(page.includes(f), f);
+  // everything else about creating items is unchanged: the API is not touched by this switch
+  assert.match(page, /await api\("\/products", \{ method: "POST"/);
+});
