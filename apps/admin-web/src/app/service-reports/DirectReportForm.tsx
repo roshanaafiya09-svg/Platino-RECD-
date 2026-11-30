@@ -115,7 +115,7 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <form onSubmit={save} className="rounded-xl border border-gray-200 bg-white p-4 space-y-4" data-testid="direct-report-form">
+    <form onSubmit={save} className="rounded-xl border border-gray-200 bg-white p-4 sm:p-6 space-y-5" data-testid="direct-report-form">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold">New service report</h2>
@@ -129,7 +129,7 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <label className="block text-xs font-medium text-gray-500 mb-1">Customer</label>
-          <select required className="field w-full" value={customerId} onChange={(e) => chooseCustomer(e.target.value)} data-testid="direct-customer-select" aria-label="Customer">
+          <select required className="field w-full h-10" value={customerId} onChange={(e) => chooseCustomer(e.target.value)} data-testid="direct-customer-select" aria-label="Customer">
             <option value="">{customers === null ? "Loading customers…" : "Choose a customer…"}</option>
             {(customers ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
@@ -137,7 +137,7 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
         </div>
         <div>
           <label className="block text-xs font-medium text-gray-500 mb-1">Address</label>
-          <select required disabled={!customerId} className="field w-full" value={siteId} onChange={(e) => chooseSite(e.target.value)} data-testid="direct-address-select" aria-label="Address">
+          <select required disabled={!customerId} className="field w-full h-10" value={siteId} onChange={(e) => chooseSite(e.target.value)} data-testid="direct-address-select" aria-label="Address">
             <option value="">{!customerId ? "Select / Enter Address" : units === null ? "Loading addresses…" : "Select / Enter Address"}</option>
             {siteGroups.map((g) => <option key={g.siteId} value={g.siteId}>{g.label}</option>)}
           </select>
@@ -149,7 +149,7 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
       {siteId && siteUnits.length > 1 && (
         <div>
           <label className="block text-xs font-medium text-gray-500 mb-1">DG / RECD unit</label>
-          <select required className="field w-full" value={unitId} onChange={(e) => setUnitId(e.target.value)} data-testid="direct-unit-select" aria-label="DG / RECD unit">
+          <select required className="field w-full h-10" value={unitId} onChange={(e) => setUnitId(e.target.value)} data-testid="direct-unit-select" aria-label="DG / RECD unit">
             <option value="">Choose a unit at this address…</option>
             {siteUnits.map((u) => <option key={u.id} value={u.id}>{unitLabel(u)}</option>)}
           </select>
@@ -157,7 +157,7 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
       )}
 
       {/* The six equipment details of the SELECTED site / unit, read-only (they come from the saved order; staff do not retype them). Empty ones keep the placeholder wording. */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6" role="group" aria-label="Equipment details" data-testid="direct-equipment">
+      <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 xl:grid-cols-6" role="group" aria-label="Equipment details" data-testid="direct-equipment">
         {([
           ["RECD Unit", unit?.equipment.recdUnit, "Select RECD Unit", "recd-unit"],
           ["RECD Model No", unit?.equipment.recdModelNo, "Enter RECD Model No", "recd-model"],
@@ -167,9 +167,9 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
           ["DG Model No", unit?.equipment.dgModelNo, "Enter DG Model No", "dg-model"],
         ] as const).map(([label, value, placeholder, id]) => (
           <div key={id} className="min-w-0">
-            <label className="block text-xs font-medium text-gray-500 mb-1">{label}</label>
-            <div role="textbox" aria-readonly="true" aria-label={label} className="field w-full bg-gray-50 min-h-[2.5rem] break-words" data-testid={`direct-eq-${id}`}>
-              {value ? <span className="text-gray-800">{value}</span> : <span className="text-gray-400">{placeholder}</span>}
+            <label className="block truncate text-xs font-medium text-gray-500 mb-1">{label}</label>
+            <div role="textbox" aria-readonly="true" aria-label={label} className="field w-full h-10 flex items-center bg-gray-50 overflow-hidden" title={value || undefined} data-testid={`direct-eq-${id}`}>
+              {value ? <span className="min-w-0 truncate text-gray-800">{value}</span> : <span className="min-w-0 truncate text-gray-400">{placeholder}</span>}
             </div>
           </div>
         ))}
@@ -190,7 +190,7 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
 
       <div>
         <label className="block text-xs font-medium text-gray-500 mb-1">Service visit date</label>
-        <input type="date" required max={today()} className="field" value={form.visitDate} onChange={(e) => setForm({ ...form, visitDate: e.target.value })} />
+        <input type="date" required max={today()} className="field h-10 w-full sm:w-48" value={form.visitDate} onChange={(e) => setForm({ ...form, visitDate: e.target.value })} />
       </div>
       {([
         ["workPerformed", "Work performed"],
