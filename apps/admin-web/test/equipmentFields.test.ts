@@ -8,6 +8,8 @@ import { resolve } from "node:path";
 const root = resolve(__dirname, "../../..");
 const read = (p: string) => readFileSync(resolve(root, p), "utf8").replace(/\r\n/g, "\n");
 const orders = read("apps/admin-web/src/app/orders/page.tsx");
+const orderItemsLib = read("apps/admin-web/src/lib/orderItems.ts");
+
 const report = read("apps/admin-web/src/app/service-reports/DirectReportForm.tsx");
 const block = orders.slice(orders.indexOf('data-testid="order-equipment"'), orders.indexOf("Planned exhaust hookup"));
 
@@ -27,10 +29,11 @@ test("New Order: RECD serial number appears once; RECD Unit and DG Make are plai
 });
 
 test("New Order: the values are sent with the order (RECD details per unit, DG details once) and cleared after saving", () => {
-  assert.match(orders, /recdUnitDetails: serialInputs\.map\(/);
+  assert.match(orderItemsLib, /recdUnitDetails: Array\.from\(\{ length: n \}/, "RECD model / unit are sent per unit, in the order of the serials");
+  assert.match(orderItemsLib, /recdSerials: padTo\(r\.serials, n\)\.map\(\(v\) => v\.trim\(\)\)/, "the serials are sent trimmed, one per unit");
   for (const f of ["dgSerialNo: form.dgSerialNo.trim() || undefined", "dgModel: form.dgModel.trim() || undefined", "dgMake: form.dgMake.trim() || undefined"]) assert.ok(orders.includes(f), f);
-  assert.match(orders, /recdSerials: serialInputs\.map\(\(v\) => v\.trim\(\)\)/, "the serials are sent exactly as before");
-  assert.match(orders, /setUnitModels\(\[""\]\);\s*setUnitNames\(\[""\]\);/);
+  assert.match(orders, /recdUnitDetails: first\.recdUnitDetails,/);
+  assert.match(orders, /setItems\(\[newItemRow\(1\)\]\);/);
 });
 
 test("Service Report form: Customer | Address first, then the six equipment details in one row, then the visit date and the remaining fields", () => {

@@ -10,6 +10,7 @@ import { canOverrideDuplicatePo } from "@recd/shared";
 import { useAuth } from "@/components/AuthContext";
 import { DataTable } from "@/components/DataTable";
 import { formatOptionalRupees } from "@/lib/format";
+import { itemRowsProblem, newItemRow, padTo, rowQty, toOrderItems, totalQuantity, type ItemRow } from "@/lib/orderItems";
 
 interface OrderRow {
   id: string;
@@ -40,6 +41,8 @@ interface Product {
   id: string;
   name: string;
   model: string;
+  /** DG / RECD capacity of the catalogue item (decimal string), used to pre-fill a row's capacity. */
+  capacityKva?: string | null;
 }
 
 const EXHAUST_OPTIONS = [
@@ -82,11 +85,9 @@ function OrdersPageInner() {
     contactName: "",
     contactPhone: "",
     contactEmail: "",
-    productId: "",
     productName: "",
     productModel: "",
     productRatingSpec: "",
-    quantity: "1",
     value: "",
     orderDate: today(),
     plannedExhaustHookupType: EXHAUST_OPTIONS[0].value,
@@ -97,27 +98,31 @@ function OrdersPageInner() {
     dgModel: "",
     dgMake: "",
   });
+  // The item rows of ONE order (one PO): row 1 becomes the order's own item, the others its extra line items. Every row has its own units, each with its own serial.
   // RECD Model No and RECD Unit are typed per unit (same position as its serial); the DG details are typed once for the order's site.
-  const [unitModels, setUnitModels] = useState<string[]>([""]);
-  const [unitNames, setUnitNames] = useState<string[]>([""]);
-  // One RECD serial per unit - the array is resized to `quantity` at render/submit time.
-  const [serials, setSerials] = useState<string[]>([""]);
-  const qty = Math.max(1, Math.min(50, parseInt(form.quantity, 10) || 1));
-  const serialInputs = Array.from({ length: qty }, (_, i) => serials[i] ?? "");
-  function setSerialAt(i: number, v: string) {
-    setSerials((prev) => {
-      const next = Array.from({ length: qty }, (_, k) => prev[k] ?? "");
-      next[i] = v;
-      return next;
-    });
+  const [items, setItems] = useState<ItemRow[]>([newItemRow(1)]);
+  const totalQty = totalQuantity(items);
+  const unitBlocks = items.flatMap((r, ri) => Array.from({ length: rowQty(r) }, (_, ui) => ({ r, ri, ui })));
+  function updateItem(key: number, patch: Partial<ItemRow>) {
+    setItems((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   }
-
-  function setUnitText(setter: typeof setUnitModels, i: number, v: string) {
-    setter((prev) => {
-      const next = Array.from({ length: qty }, (_, k) => prev[k] ?? "");
+  function addItem() {
+    setItems((prev) => [...prev, newItemRow(Math.max(0, ...prev.map((r) => r.key)) + 1)]);
+  }
+  function removeItem(key: number) {
+    setItems((prev) => (prev.length > 1 ? prev.filter((r) => r.key !== key) : prev));
+  }
+  function setUnitField(key: number, field: "serials" | "models" | "names", i: number, v: string) {
+    setItems((prev) => prev.map((r) => {
+      if (r.key !== key) return r;
+      const next = padTo(r[field], rowQty(r));
       next[i] = v;
-      return next;
-    });
+      return { ...r, [field]: next };
+    }));
+  }
+  function chooseProduct(key: number, productId: string) {
+    const cap = products.find((pr) => pr.id === productId)?.capacityKva;
+    setItems((prev) => prev.map((r) => (r.key === key ? { ...r, productId, capacity: r.capacity || (cap ? String(parseFloat(cap)) : "") } : r)));
   }
 
   function load() {
@@ -169,7 +174,8 @@ function OrdersPageInner() {
       }
       if (!customerId) throw new Error("Please choose or create a customer");
 
-      let productId = form.productId;
+      // Item 1 may be a brand-new product (as before); every other row picks an existing one.
+      let firstProductId = items[0].productId;
       if (newProduct) {
         const created = await api<{ id: string }>("/products", {
           method: "POST",
@@ -179,27 +185,28 @@ function OrdersPageInner() {
             ratingSpec: form.productRatingSpec || undefined,
           }),
         });
-        productId = created.id;
+        firstProductId = created.id;
         createdProductId = created.id;
       }
-      if (!productId) throw new Error("Please choose or create a product");
-      if (serialInputs.some((v) => !v.trim())) throw new Error(`Enter the RECD serial number for each of the ${qty} unit(s)`);
-      const upper = serialInputs.map((v) => v.trim().toUpperCase());
-      if (new Set(upper).size !== upper.length) throw new Error("The same serial number is entered twice");
+      const problem = itemRowsProblem(items, firstProductId);
+      if (problem) throw new Error(problem);
+      const { first, rest } = toOrderItems(items, firstProductId);
 
       await api("/orders", {
         method: "POST",
         body: JSON.stringify({
           customerId,
-          productId,
-          quantity: qty,
+          productId: first.productId,
+          quantity: first.quantity,
+          capacityKva: first.capacityKva,
           value: parseFloat(form.value) || 0,
           poNumber: form.poNumber.trim(),
           poDate: form.poDate ? new Date(form.poDate).toISOString() : undefined,
           allowDuplicatePo: (canOverridePo && form.allowDuplicatePo) || undefined,
-          recdSerials: serialInputs.map((v) => v.trim()),
-          // Typed equipment details: empty boxes are simply not saved.
-          recdUnitDetails: serialInputs.map((_, i) => ({ modelNo: (unitModels[i] ?? "").trim() || undefined, unitName: (unitNames[i] ?? "").trim() || undefined })),
+          recdSerials: first.recdSerials,
+          recdUnitDetails: first.recdUnitDetails,
+          // The other rows are saved under this SAME order and PO number.
+          extraItems: rest.length ? rest : undefined,
           dgSerialNo: form.dgSerialNo.trim() || undefined,
           dgModel: form.dgModel.trim() || undefined,
           dgMake: form.dgMake.trim() || undefined,
@@ -221,7 +228,6 @@ function OrdersPageInner() {
         productModel: "",
         productRatingSpec: "",
         value: "",
-        quantity: "1",
         poNumber: "",
         poDate: "",
         allowDuplicatePo: false,
@@ -229,9 +235,7 @@ function OrdersPageInner() {
         dgModel: "",
         dgMake: "",
       }));
-      setSerials([""]);
-      setUnitModels([""]);
-      setUnitNames([""]);
+      setItems([newItemRow(1)]);
       load();
     } catch (err) {
       // Best effort and safe: the API refuses to delete a customer / product that has any order, so this can only remove what this attempt made.
@@ -364,7 +368,7 @@ function OrdersPageInner() {
 
       {open && (
         <div className="modal-backdrop" onClick={() => setOpen(false)}>
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+          <div className="modal-panel" style={{ maxWidth: "56rem" }} onClick={(e) => e.stopPropagation()}>
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-lg font-semibold">{addSiteForCustomer ? `New site for ${addSiteForCustomer.name}` : "New order"}</h3>
               <button onClick={() => setOpen(false)} className="text-gray-400 hover:text-gray-600">✕</button>
@@ -406,34 +410,65 @@ function OrdersPageInner() {
               </div>
               )}
 
-              <div>
+              {/* Items: ONE order and ONE PO, as many item rows as needed. Row 1 is the order's own item, the rest are its line items. */}
+              <div data-testid="order-items">
                 <div className="mb-1 flex items-center justify-between">
-                  <label className="block text-xs font-medium text-gray-500">Product</label>
+                  <label className="block text-xs font-medium text-gray-500">Items</label>
                   <button type="button" onClick={() => setNewProduct((v) => !v)} className="text-xs font-medium text-[var(--theme-accent)]">
-                    {newProduct ? "Choose existing" : "+ New product"}
+                    {newProduct ? "Choose existing product (item 1)" : "+ New product (item 1)"}
                   </button>
                 </div>
-                {newProduct ? (
-                  <div className="space-y-2 rounded-lg border border-gray-200 p-3">
-                    <input required placeholder="Product name" className="field w-full" value={form.productName} onChange={(e) => setForm({ ...form, productName: e.target.value })} />
-                    <input required placeholder="Model (unique)" className="field w-full" value={form.productModel} onChange={(e) => setForm({ ...form, productModel: e.target.value })} />
-                    <input placeholder="Rating spec (optional)" className="field w-full" value={form.productRatingSpec} onChange={(e) => setForm({ ...form, productRatingSpec: e.target.value })} />
+                <div className="overflow-hidden rounded-lg border border-gray-200">
+                  <div className="hidden sm:grid grid-cols-[1.5rem_9.5rem_8rem_minmax(0,1fr)_2rem] gap-2 bg-gray-50 px-3 py-2 text-xs font-medium text-gray-500">
+                    <span>#</span>
+                    <span>DG / RECD Capacity (kVA)</span>
+                    <span>Quantity (Nos.)</span>
+                    <span>Item / Product details</span>
+                    <span />
                   </div>
-                ) : (
-                  <select required className="field w-full" value={form.productId} onChange={(e) => setForm({ ...form, productId: e.target.value })}>
-                    <option value="">Select a product</option>
-                    {products.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name} ({p.model})</option>
-                    ))}
-                  </select>
-                )}
+                  {items.map((r, idx) => (
+                    <div key={r.key} className="grid grid-cols-2 sm:grid-cols-[1.5rem_9.5rem_8rem_minmax(0,1fr)_2rem] items-start gap-2 border-t border-gray-200 px-3 py-2" data-testid={`order-item-row-${idx}`}>
+                      <span className="hidden sm:block pt-2.5 text-xs text-gray-500">{idx + 1}</span>
+                      <div>
+                        <label className="sm:hidden block text-xs font-medium text-gray-500 mb-1">DG / RECD Capacity (kVA)</label>
+                        <input type="number" required min={0} step="any" placeholder="e.g. 82.5" aria-label={`Item ${idx + 1} DG / RECD capacity (kVA)`} className="field w-full" value={r.capacity} onChange={(e) => updateItem(r.key, { capacity: e.target.value })} data-testid={`order-item-capacity-${idx}`} />
+                      </div>
+                      <div>
+                        <label className="sm:hidden block text-xs font-medium text-gray-500 mb-1">Quantity (Nos.)</label>
+                        <input type="number" required min={1} max={50} aria-label={`Item ${idx + 1} quantity (Nos.)`} className="field w-full" value={r.quantity} onChange={(e) => updateItem(r.key, { quantity: e.target.value })} data-testid={`order-item-qty-${idx}`} />
+                      </div>
+                      <div className="col-span-2 sm:col-span-1">
+                        <label className="sm:hidden block text-xs font-medium text-gray-500 mb-1">Item / Product details</label>
+                        {idx === 0 && newProduct ? (
+                          <div className="space-y-2 rounded-lg border border-gray-200 p-3">
+                            <input required placeholder="Product name" className="field w-full" value={form.productName} onChange={(e) => setForm({ ...form, productName: e.target.value })} />
+                            <input required placeholder="Model (unique)" className="field w-full" value={form.productModel} onChange={(e) => setForm({ ...form, productModel: e.target.value })} />
+                            <input placeholder="Rating spec (optional)" className="field w-full" value={form.productRatingSpec} onChange={(e) => setForm({ ...form, productRatingSpec: e.target.value })} />
+                          </div>
+                        ) : (
+                          <select required aria-label={`Item ${idx + 1} product`} className="field w-full" value={r.productId} onChange={(e) => chooseProduct(r.key, e.target.value)} data-testid={`order-item-product-${idx}`}>
+                            <option value="">Select a product</option>
+                            {products.map((pr) => (
+                              <option key={pr.id} value={pr.id}>{pr.name} ({pr.model})</option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+                      <div className="col-span-2 sm:col-span-1 flex justify-end sm:pt-1.5">
+                        {items.length > 1 && (
+                          <button type="button" onClick={() => removeItem(r.key)} aria-label={`Remove item ${idx + 1}`} title="Remove this item" className="rounded-md px-2 py-1 text-sm text-red-600 hover:bg-red-50" data-testid={`order-item-remove-${idx}`}>✕</button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  <div className="flex items-center justify-between gap-3 border-t border-gray-200 bg-gray-50 px-3 py-2">
+                    <button type="button" onClick={addItem} className="text-xs font-semibold text-[var(--theme-accent)]" data-testid="order-add-item">+ Add Item</button>
+                    <p className="text-sm font-semibold text-gray-800" data-testid="order-total-quantity">Total Quantity: {totalQty}</p>
+                  </div>
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-gray-500 mb-1">Quantity</label>
-                  <input type="number" min={1} className="field w-full" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: e.target.value })} />
-                </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-gray-500 mb-1">Value (₹)</label>
                   <input type="number" min={0} required className="field w-full" value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })} />
@@ -464,9 +499,9 @@ function OrdersPageInner() {
               {/* Equipment: RECD details on the left (one block per unit), the DG's details on the right (one DG per order/site). All typed text. */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3" data-testid="order-equipment">
                 <div className="space-y-3">
-                  {serialInputs.map((v, i) => (
-                    <div key={i} className={qty > 1 ? "space-y-3 rounded-lg border border-gray-200 p-3" : "space-y-3"}>
-                      {qty > 1 && <p className="text-xs font-semibold text-gray-600">RECD unit {i + 1}</p>}
+                  {unitBlocks.map(({ r, ri, ui }, flat) => (
+                    <div key={`${r.key}-${ui}`} className={totalQty > 1 ? "space-y-3 rounded-lg border border-gray-200 p-3" : "space-y-3"}>
+                      {totalQty > 1 && <p className="text-xs font-semibold text-gray-600">Item {ri + 1}{rowQty(r) > 1 ? ` · RECD unit ${ui + 1}` : " · RECD unit"}</p>}
                       <div>
                         <label className="block text-xs font-medium text-gray-500 mb-1">RECD serial number</label>
                         <input
@@ -475,18 +510,18 @@ function OrdersPageInner() {
                           maxLength={40}
                           placeholder="Serial number"
                           className="field w-full font-mono"
-                          value={v}
-                          onChange={(e) => setSerialAt(i, e.target.value)}
-                          data-testid={`order-serial-${i}`}
+                          value={r.serials[ui] ?? ""}
+                          onChange={(e) => setUnitField(r.key, "serials", ui, e.target.value)}
+                          data-testid={`order-serial-${flat}`}
                         />
                       </div>
                       <div>
                         <label className="block text-xs font-medium text-gray-500 mb-1">RECD Model No</label>
-                        <input type="text" maxLength={120} placeholder="RECD model no" className="field w-full" value={unitModels[i] ?? ""} onChange={(e) => setUnitText(setUnitModels, i, e.target.value)} data-testid={`order-recd-model-${i}`} />
+                        <input type="text" maxLength={120} placeholder="RECD model no" className="field w-full" value={r.models[ui] ?? ""} onChange={(e) => setUnitField(r.key, "models", ui, e.target.value)} data-testid={`order-recd-model-${flat}`} />
                       </div>
                       <div>
                         <label className="block text-xs font-medium text-gray-500 mb-1">RECD Unit</label>
-                        <input type="text" maxLength={120} placeholder="RECD unit" className="field w-full" value={unitNames[i] ?? ""} onChange={(e) => setUnitText(setUnitNames, i, e.target.value)} data-testid={`order-recd-unit-${i}`} />
+                        <input type="text" maxLength={120} placeholder="RECD unit" className="field w-full" value={r.names[ui] ?? ""} onChange={(e) => setUnitField(r.key, "names", ui, e.target.value)} data-testid={`order-recd-unit-${flat}`} />
                       </div>
                     </div>
                   ))}
@@ -505,7 +540,7 @@ function OrdersPageInner() {
                     <input type="text" maxLength={120} placeholder="DG make" className="field w-full" value={form.dgMake} onChange={(e) => setForm({ ...form, dgMake: e.target.value })} data-testid="order-dg-make" />
                   </div>
                 </div>
-                <p className="text-[11px] text-gray-400 sm:col-span-2">Each physical RECD has its own unique serial number - it can never be reused.{qty > 1 ? " With several units, enter the RECD details for each unit; the DG details are entered once." : ""}</p>
+                <p className="text-[11px] text-gray-400 sm:col-span-2">Each physical RECD has its own unique serial number - it can never be reused.{totalQty > 1 ? " With several units, enter the RECD details for each unit; the DG details are entered once." : ""}</p>
               </div>
 
               <div>

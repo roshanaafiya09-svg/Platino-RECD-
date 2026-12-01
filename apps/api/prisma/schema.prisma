@@ -250,6 +250,8 @@ model Order {
   actualDispatchDate       DateTime?
   /// Set by the sales engineer at order time - "replace_existing_silencer" | "add_after_existing_exhaust"
   plannedExhaustHookupType String?
+  /// DG / RECD capacity (kVA) of the order's own (first) item row, typed on the New Order form. Optional; extra rows keep theirs on OrderLineItem.
+  capacityKva              Decimal?  @db.Decimal(10, 2)
   salesEngineerId          String?
   salesEngineer            User?     @relation("SalesEngineer", fields: [salesEngineerId], references: [id])
   createdAt                DateTime  @default(now())
@@ -285,6 +287,8 @@ model OrderLineItem {
   productId String
   product   Product    @relation(fields: [productId], references: [id])
   quantity  Int
+  /// DG / RECD capacity (kVA) of this item row, typed on the New Order form (null for rows added before this field existed).
+  capacityKva Decimal? @db.Decimal(10, 2)
   createdAt DateTime   @default(now())
   units     RecdUnit[]
   @@index([orderId])

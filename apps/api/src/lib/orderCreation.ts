@@ -133,6 +133,10 @@ export interface NewOrderInput {
   poNumber: string;
   poDate?: string;
   serials: string[];
+  /** DG / RECD capacity (kVA) of the first item row. */
+  capacityKva?: number;
+  /** More item rows saved under this same order and PO number (the first row is productId / quantity / serials above). */
+  extraItems?: { productId: string; quantity: number; capacityKva?: number; serials: string[]; unitDetails?: { modelNo?: string; unitName?: string }[] }[];
   /** Optional typed RECD details per unit (same order as `serials`) and DG details for the site. Empty / missing means "not entered". */
   unitDetails?: { modelNo?: string; unitName?: string }[];
   dg?: { serialNo?: string; model?: string; make?: string };
@@ -146,7 +150,7 @@ export interface NewOrderInput {
 export async function createNewOrder(input: NewOrderInput) {
   const poNumber = input.poNumber.trim();
   if (!poNumber) throw new OrderCreationError(400, "PO number is required");
-  await assertOrderReferences(prisma, input.customerId, [input.productId]);
+  await assertOrderReferences(prisma, input.customerId, [input.productId, ...(input.extraItems ?? []).map((i) => i.productId)]);
 
   return withOrderNumber((orderNumber) =>
     prisma.$transaction(async (tx) => {
@@ -163,6 +167,7 @@ export async function createNewOrder(input: NewOrderInput) {
           orderDate: input.orderDate ? new Date(input.orderDate) : undefined,
           promisedDeliveryDate: input.promisedDeliveryDate ? new Date(input.promisedDeliveryDate) : undefined,
           plannedExhaustHookupType: input.plannedExhaustHookupType ?? undefined,
+          capacityKva: input.capacityKva,
           poNumber,
           poDate: input.poDate ? new Date(input.poDate) : undefined,
           poDuplicateFlag,
@@ -178,6 +183,17 @@ export async function createNewOrder(input: NewOrderInput) {
           recdUnitName: input.unitDetails?.[i]?.unitName || undefined,
         })),
       });
+      // Extra item rows: each is an OrderLineItem of THIS order (so it shares the order id and PO number), with its own units and serials.
+      for (const item of input.extraItems ?? []) {
+        const li = await tx.orderLineItem.create({ data: { orderId: created.id, productId: item.productId, quantity: item.quantity, capacityKva: item.capacityKva } });
+        await tx.recdUnit.createMany({
+          data: item.serials.map((serialNo, i) => ({
+            serialNo, orderId: created.id, siteId: created.site?.id, productId: item.productId, lineItemId: li.id,
+            recdModelNo: item.unitDetails?.[i]?.modelNo || undefined,
+            recdUnitName: item.unitDetails?.[i]?.unitName || undefined,
+          })),
+        });
+      }
       return created;
     }),
   );

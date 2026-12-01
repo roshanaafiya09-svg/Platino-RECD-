@@ -61,7 +61,7 @@ ordersRouter.post("/", requirePermission(PERMISSION_KEY.MANAGE_ORDERS), async (r
     // Unknown customer / product is a clean 400 (see lib/orderCreation.ts for the shared creation rules).
     await assertOrderReferences(prisma, data.customerId, [data.productId]);
 
-    const taken = await findTakenSerials(data.recdSerials);
+    const taken = await findTakenSerials([...data.recdSerials, ...(data.extraItems ?? []).flatMap((i) => i.recdSerials)]);
     if (taken.length) {
       return res.status(409).json({ error: takenSerialsMessage(taken) });
     }
@@ -81,6 +81,8 @@ ordersRouter.post("/", requirePermission(PERMISSION_KEY.MANAGE_ORDERS), async (r
       poNumber: data.poNumber,
       poDate: data.poDate,
       serials: data.recdSerials,
+      capacityKva: data.capacityKva,
+      extraItems: data.extraItems?.map((i) => ({ productId: i.productId, quantity: i.quantity, capacityKva: i.capacityKva, serials: i.recdSerials, unitDetails: i.recdUnitDetails })),
       unitDetails: data.recdUnitDetails,
       dg: { serialNo: data.dgSerialNo, model: data.dgModel, make: data.dgMake },
       salesEngineerId: req.auth!.userId,

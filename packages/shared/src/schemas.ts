@@ -108,6 +108,26 @@ const equipmentText = z.string().trim().max(120).optional();
 /** The typed RECD details of ONE unit (same position as its serial in recdSerials). */
 export const recdUnitDetailSchema = z.object({ modelNo: equipmentText, unitName: equipmentText });
 
+/** DG / RECD capacity of one item row (kVA). */
+const itemCapacityKva = z.number().positive("Capacity must be more than 0").max(100000).optional();
+
+/** One additional item row of a new order (the first item is the order's own productId / quantity / recdSerials). */
+export const newOrderItemSchema = z.object({
+  productId: z.string().min(1),
+  quantity: z.number().int().positive().max(50),
+  capacityKva: itemCapacityKva,
+  /** One serial per unit of this row. */
+  recdSerials: z.array(recdSerialSchema),
+  recdUnitDetails: z.array(recdUnitDetailSchema).optional(),
+}).superRefine((v, ctx) => {
+  if (v.recdSerials.length !== v.quantity) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["recdSerials"], message: `Enter ${v.quantity} RECD serial number(s) - one per unit` });
+  }
+  if (v.recdUnitDetails && v.recdUnitDetails.length !== v.quantity) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["recdUnitDetails"], message: `Give the RECD details for all ${v.quantity} unit(s), or none` });
+  }
+});
+
 export const createOrderSchema = z.object({
   customerId: z.string(),
   productId: z.string(),
@@ -128,6 +148,10 @@ export const createOrderSchema = z.object({
   recdSerials: z.array(recdSerialSchema),
   /** Optional RECD Model No / RECD Unit per unit, in the same order as recdSerials. */
   recdUnitDetails: z.array(recdUnitDetailSchema).optional(),
+  /** DG / RECD capacity (kVA) of the first item row (optional). */
+  capacityKva: itemCapacityKva,
+  /** More item rows under the SAME order and PO number (the first row is the fields above). Empty / missing = a single-item order, as before. */
+  extraItems: z.array(newOrderItemSchema).max(30).optional(),
   /** Optional DG details of the site (one DG per order/site). */
   dgSerialNo: equipmentText,
   dgModel: equipmentText,
@@ -141,6 +165,11 @@ export const createOrderSchema = z.object({
   }
   if (v.recdUnitDetails && v.recdUnitDetails.length !== v.quantity) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["recdUnitDetails"], message: `Give the RECD details for all ${v.quantity} unit(s), or none` });
+  }
+  // A serial can belong to one unit only - across ALL rows of the order.
+  const all = [...v.recdSerials, ...(v.extraItems ?? []).flatMap((i) => i.recdSerials)];
+  if (new Set(all).size !== all.length) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["recdSerials"], message: "Duplicate serial numbers in this order" });
   }
 });
 

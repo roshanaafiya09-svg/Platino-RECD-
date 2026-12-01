@@ -40,7 +40,9 @@ interface OrderDetail {
     contacts: { name: string; phone: string | null; email: string | null }[];
   };
   product: { name: string; model: string; ratingSpec: string | null; capacityKva: string | null };
-  lineItems: Array<{ id: string; quantity: number; product: { name: string; model: string } }>;
+  /** DG / RECD capacity (kVA) of the order's own (first) item row; null on orders made before it was captured. */
+  capacityKva: string | null;
+  lineItems: Array<{ id: string; quantity: number; capacityKva: string | null; product: { name: string; model: string } }>;
   salesEngineer: { name: string } | null;
   site: {
     id: string;
@@ -160,24 +162,43 @@ export default function OrderDetailPage() {
           <h2 className="text-sm font-semibold">Product</h2>
           <p className="text-sm text-gray-700">{order.product.name} ({order.product.model})</p>
           {order.product.ratingSpec && <p className="text-xs text-gray-500">{order.product.ratingSpec}</p>}
+          {/* Every item row of this order (one order, one PO): the order's own item first, then its additional rows. */}
+          <div className="pt-2 border-t border-gray-100" data-testid="order-detail-items">
+            <p className="text-xs text-gray-500 mb-1">Items on this order</p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-gray-500">
+                    <th className="py-1 pr-3 font-medium">#</th>
+                    <th className="py-1 pr-3 font-medium">DG / RECD Capacity (kVA)</th>
+                    <th className="py-1 pr-3 font-medium">Quantity (Nos.)</th>
+                    <th className="py-1 font-medium">Item / Product details</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[
+                    { id: "primary", quantity: order.quantity, capacityKva: order.capacityKva, product: order.product },
+                    ...order.lineItems,
+                  ].map((row, i) => (
+                    <tr key={row.id} className="border-t border-gray-100 text-gray-700" data-testid={`order-detail-item-${i}`}>
+                      <td className="py-1.5 pr-3 text-gray-400">{i + 1}</td>
+                      <td className="py-1.5 pr-3">{row.capacityKva != null ? parseFloat(row.capacityKva) : "—"}</td>
+                      <td className="py-1.5 pr-3">{row.quantity}</td>
+                      <td className="py-1.5">{row.product.name} ({row.product.model})</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
           <div className="data-card-row">
-            <span className="label">Quantity</span>
-            <span className="value">{order.quantity}</span>
+            <span className="label">Total quantity</span>
+            <span className="value font-semibold" data-testid="order-detail-total-quantity">{order.quantity + order.lineItems.reduce((sum, li) => sum + li.quantity, 0)}</span>
           </div>
           <div className="data-card-row">
             <span className="label">Order value</span>
             <span className="value font-semibold">{formatOptionalRupees(order.value)}</span>
           </div>
-          {order.lineItems.length > 0 && (
-            <div className="pt-2 border-t border-gray-100 space-y-1">
-              <p className="text-xs text-gray-500">Additional units on this order</p>
-              {order.lineItems.map((li) => (
-                <p key={li.id} className="text-sm text-gray-700">
-                  {li.product.name} ({li.product.model}) · Qty {li.quantity}
-                </p>
-              ))}
-            </div>
-          )}
         </section>
 
         <section className="card p-5 space-y-2">

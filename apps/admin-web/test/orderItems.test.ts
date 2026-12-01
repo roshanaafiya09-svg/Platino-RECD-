@@ -1,0 +1,126 @@
+// New Order form: several item rows under ONE order and ONE PO. The row logic (total quantity, validation, the payload sent to the API) is plain functions in
+// src/lib/orderItems.ts and is tested directly; the form and the order detail page are checked as source (the repo has no component-test runner), and the
+// behaviour end to end is covered by apps/api/test/db/orderMultiItems.db.test.ts.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { itemRowsProblem, newItemRow, padTo, rowQty, toOrderItems, totalQuantity, type ItemRow } from "../src/lib/orderItems";
+
+const root = resolve(__dirname, "../../..");
+const read = (p: string) => readFileSync(resolve(root, p), "utf8").replace(/\r\n/g, "\n");
+const page = read("apps/admin-web/src/app/orders/page.tsx");
+const detail = read("apps/admin-web/src/app/orders/[id]/page.tsx");
+
+const row = (key: number, capacity: string, quantity: string, productId: string, serials: string[], over: Partial<ItemRow> = {}): ItemRow => ({
+  ...newItemRow(key), capacity, quantity, productId, serials, models: serials.map(() => ""), names: serials.map(() => ""), ...over,
+});
+// The example from the requirement: 82.5 kVA x 2, 100 kVA x 1, 125 kVA x 3
+const example = () => [row(1, "82.5", "2", "p1", ["A-1", "A-2"]), row(2, "100", "1", "p2", ["B-1"]), row(3, "125", "3", "p3", ["C-1", "C-2", "C-3"])];
+
+test("total quantity adds the quantities of all rows (82.5 kVA x 2 + 100 kVA x 1 + 125 kVA x 3 = 6)", () => {
+  assert.equal(totalQuantity(example()), 6);
+  assert.equal(totalQuantity([newItemRow(1)]), 1, "a single default row is 1");
+  assert.equal(totalQuantity([]), 0);
+});
+
+test("total quantity follows adding and removing rows before saving", () => {
+  let rows = example();
+  assert.equal(totalQuantity(rows), 6);
+  rows = [...rows, row(4, "250", "4", "p4", ["D-1", "D-2", "D-3", "D-4"])];
+  assert.equal(totalQuantity(rows), 10, "after adding a row");
+  rows = rows.filter((r) => r.key !== 2);
+  assert.equal(totalQuantity(rows), 9, "after removing the 100 kVA row");
+  assert.equal(totalQuantity(rows.filter((r) => r.key === 1)), 2);
+});
+
+test("a row's quantity is a whole number from 1 to 50; blanks, zero, negatives and text count as 1, and the total never goes wrong", () => {
+  assert.deepEqual(["", "0", "-3", "abc", "2.9", "7", "50", "51", "500"].map((q) => rowQty({ quantity: q })), [1, 1, 1, 1, 2, 7, 50, 50, 50]);
+  assert.equal(totalQuantity([{ quantity: "" }, { quantity: "3" }]), 4);
+});
+
+test("padTo gives exactly one entry per unit (missing ones are empty, extra ones are dropped)", () => {
+  assert.deepEqual(padTo(["a"], 3), ["a", "", ""]);
+  assert.deepEqual(padTo(["a", "b", "c"], 2), ["a", "b"]);
+});
+
+test("valid rows produce no problem; the payload keeps row 1 as the order's own item and the others as extra rows, in order, with their own serials", () => {
+  const rows = example();
+  assert.equal(itemRowsProblem(rows, "p1"), null);
+  const { first, rest } = toOrderItems(rows, "p1");
+  assert.deepEqual([first.productId, first.quantity, first.capacityKva, first.recdSerials], ["p1", 2, 82.5, ["A-1", "A-2"]]);
+  assert.deepEqual(rest.map((r) => [r.productId, r.quantity, r.capacityKva, r.recdSerials]), [["p2", 1, 100, ["B-1"]], ["p3", 3, 125, ["C-1", "C-2", "C-3"]]]);
+  assert.equal(first.quantity + rest.reduce((n, r) => n + r.quantity, 0), totalQuantity(rows), "the rows sent add up to the total shown");
+  assert.equal(first.recdUnitDetails.length, 2);
+  assert.equal(rest[1].recdUnitDetails.length, 3);
+});
+
+test("item 1 may use a just-created product: its id is passed in, and the other rows keep their own", () => {
+  const rows = [row(1, "82.5", "1", "", ["A-1"]), row(2, "100", "1", "p2", ["B-1"])];
+  assert.match(itemRowsProblem(rows, "") ?? "", /Item 1: please choose or create a product/);
+  assert.equal(itemRowsProblem(rows, "new-id"), null);
+  assert.equal(toOrderItems(rows, "new-id").first.productId, "new-id");
+});
+
+test("each problem is named by its row: no product, no capacity, a missing serial, a repeated serial", () => {
+  assert.match(itemRowsProblem([row(1, "82.5", "1", "p1", ["A-1"]), row(2, "100", "1", "", ["B-1"])], "p1") ?? "", /^Item 2: please choose a product$/);
+  assert.match(itemRowsProblem([row(1, "", "1", "p1", ["A-1"])], "p1") ?? "", /^Item 1: enter the DG \/ RECD capacity \(kVA\)$/);
+  assert.match(itemRowsProblem([row(1, "0", "1", "p1", ["A-1"])], "p1") ?? "", /capacity/);
+  assert.match(itemRowsProblem([row(1, "82.5", "2", "p1", ["A-1", " "])], "p1") ?? "", /^Item 1: enter the RECD serial number for each of the 2 unit\(s\)$/);
+  assert.equal(itemRowsProblem([row(1, "82.5", "1", "p1", ["A-1"]), row(2, "100", "1", "p2", ["a-1"])], "p1"), "The same serial number is entered twice", "even across different rows, ignoring case");
+});
+
+test("a single-item order is still just one row, with the same payload shape as before plus its capacity", () => {
+  const { first, rest } = toOrderItems([row(1, "250", "1", "p1", ["S-1"])], "p1");
+  assert.deepEqual(rest, []);
+  assert.deepEqual([first.productId, first.quantity, first.recdSerials], ["p1", 1, ["S-1"]]);
+});
+
+test("New Order form: an item table with + Add Item, a remove control, and the live total quantity", () => {
+  assert.match(page, /data-testid="order-items"/);
+  for (const h of ["DG / RECD Capacity (kVA)", "Quantity (Nos.)", "Item / Product details"]) assert.ok(page.includes(h), h);
+  assert.match(page, /onClick=\{addItem\}[^>]*data-testid="order-add-item">\+ Add Item<\/button>/);
+  assert.match(page, /data-testid=\{`order-item-remove-\$\{idx\}`\}/);
+  assert.match(page, /\{items\.length > 1 && \(/, "the last remaining row cannot be removed");
+  assert.match(page, /data-testid="order-total-quantity">Total Quantity: \{totalQty\}</);
+  assert.match(page, /const totalQty = totalQuantity\(items\);/);
+  for (const id of ["order-item-capacity-", "order-item-qty-", "order-item-product-"]) assert.ok(page.includes(id), id);
+});
+
+test("New Order form: every row has capacity, quantity and product; PO number, value, date and exhaust hookup are unchanged", () => {
+  const rowJsx = page.slice(page.indexOf("{items.map((r, idx) => ("), page.indexOf('data-testid="order-add-item"'));
+  assert.ok(rowJsx.includes('type="number" required min={0} step="any"'), "capacity (kVA) accepts decimals such as 82.5");
+  assert.ok(rowJsx.includes("required min={1} max={50}"), "quantity is a whole number");
+  assert.ok(rowJsx.includes("<select required"), "the item is chosen per row");
+  assert.match(page, /data-testid="order-po-number"/);
+  assert.match(page, />Value \(₹\)</);
+  assert.match(page, />Order date</);
+  assert.match(page, />Planned exhaust hookup</);
+  assert.ok(page.includes("allowDuplicatePo: (canOverridePo && form.allowDuplicatePo) || undefined"), "the duplicate-PO rule is untouched");
+});
+
+test("New Order form: saving sends ONE request - row 1 as the order's own item and the rest as extraItems under the same order and PO", () => {
+  assert.equal((page.match(/api\("\/orders", \{/g) ?? []).length, 1, "a single order request, not one per row");
+  assert.match(page, /const \{ first, rest \} = toOrderItems\(items, firstProductId\);/);
+  assert.match(page, /productId: first\.productId,\s*quantity: first\.quantity,\s*capacityKva: first\.capacityKva,/);
+  assert.match(page, /recdSerials: first\.recdSerials,/);
+  assert.match(page, /extraItems: rest\.length \? rest : undefined,/);
+  assert.match(page, /poNumber: form\.poNumber\.trim\(\),/);
+  assert.match(page, /const problem = itemRowsProblem\(items, firstProductId\);\s*if \(problem\) throw new Error\(problem\);/);
+  assert.match(page, /setItems\(\[newItemRow\(1\)\]\);/, "the form is reset to one empty row after saving");
+});
+
+test("New Order form: the equipment block has one RECD block per unit across ALL rows and the DG details once", () => {
+  assert.match(page, /const unitBlocks = items\.flatMap\(/);
+  assert.match(page, /unitBlocks\.map\(\(\{ r, ri, ui \}, flat\)/);
+  assert.equal((page.match(/>DG Serial No</g) ?? []).length, 1, "DG details are entered once for the order's site");
+});
+
+test("order detail page: every item row (capacity, quantity, item) and the total quantity", () => {
+  assert.match(detail, /data-testid="order-detail-items"/);
+  for (const h of ["DG / RECD Capacity (kVA)", "Quantity (Nos.)", "Item / Product details"]) assert.ok(detail.includes(h), h);
+  assert.match(detail, /\{ id: "primary", quantity: order\.quantity, capacityKva: order\.capacityKva, product: order\.product \},\s*\.\.\.order\.lineItems,/, "the order's own item first, then its other rows");
+  assert.match(detail, /order\.quantity \+ order\.lineItems\.reduce\(\(sum, li\) => sum \+ li\.quantity, 0\)/);
+  assert.match(detail, /data-testid="order-detail-total-quantity"/);
+  assert.match(detail, /Customer PO/, "the PO number is still shown on the order");
+});
