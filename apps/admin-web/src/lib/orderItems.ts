@@ -9,9 +9,13 @@ export interface ItemRow {
   serials: string[];
   models: string[];
   names: string[];
+  /** The DG details of each unit (same position as its serial): every unit has its own DG Serial No, DG Model No and DG Make. */
+  dgSerials: string[];
+  dgModels: string[];
+  dgMakes: string[];
 }
 
-export const newItemRow = (key: number): ItemRow => ({ key, capacity: "", quantity: "1", productId: "", serials: [""], models: [""], names: [""] });
+export const newItemRow = (key: number): ItemRow => ({ key, capacity: "", quantity: "1", productId: "", serials: [""], models: [""], names: [""], dgSerials: [""], dgModels: [""], dgMakes: [""] });
 
 /** A row's quantity as the form uses it: a whole number from 1 to 50 (anything else counts as 1). */
 export const rowQty = (r: Pick<ItemRow, "quantity">) => Math.max(1, Math.min(50, parseInt(r.quantity, 10) || 1));
@@ -41,7 +45,7 @@ export interface OrderItemPayload {
   quantity: number;
   capacityKva: number;
   recdSerials: string[];
-  recdUnitDetails: { modelNo?: string; unitName?: string }[];
+  recdUnitDetails: { modelNo?: string; unitName?: string; dgSerialNo?: string; dgModelNo?: string; dgMake?: string }[];
 }
 
 /** The rows as the API wants them: `first` is the order's own item, `rest` its extra rows (saved under the same order and PO number). */
@@ -54,7 +58,13 @@ export function toOrderItems(rows: ItemRow[], firstProductId: string): { first: 
       capacityKva: parseFloat(r.capacity),
       recdSerials: padTo(r.serials, n).map((v) => v.trim()),
       // Typed equipment details: empty boxes are simply not saved.
-      recdUnitDetails: Array.from({ length: n }, (_, i) => ({ modelNo: (r.models[i] ?? "").trim() || undefined, unitName: (r.names[i] ?? "").trim() || undefined })),
+      recdUnitDetails: Array.from({ length: n }, (_, i) => ({
+        modelNo: (r.models[i] ?? "").trim() || undefined,
+        unitName: (r.names[i] ?? "").trim() || undefined,
+        dgSerialNo: (r.dgSerials[i] ?? "").trim() || undefined,
+        dgModelNo: (r.dgModels[i] ?? "").trim() || undefined,
+        dgMake: (r.dgMakes[i] ?? "").trim() || undefined,
+      })),
     };
   });
   return { first: payloads[0], rest: payloads.slice(1) };

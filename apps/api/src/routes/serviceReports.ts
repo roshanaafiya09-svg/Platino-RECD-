@@ -29,7 +29,7 @@ import { managedRegionIds } from "../lib/regions";
 import { logComplaintEvent } from "../lib/ticketEvents";
 import { checkSignatureDataUrl } from "../lib/signatureImage";
 import { buildServiceReportPdf, type ServiceReportPdfInput } from "../lib/serviceReportPdf";
-import { reportEquipment } from "../lib/reportEquipment";
+import { effectiveDgModel, reportEquipment } from "../lib/reportEquipment";
 import { getReportStorage, sha256Hex, type ReportStorage } from "../lib/reportStorage";
 import { checkSigningSession, issueSigningCredential, issueSigningSession, newSigningSessionId } from "../lib/signingSession";
 
@@ -501,7 +501,7 @@ serviceReportsRouter.get("/direct-options", async (req: AuthenticatedRequest, re
   const units = await prisma.recdUnit.findMany({
     where: { ...unitWhere, order: { customerId } },
     select: {
-      id: true, serialNo: true, recdModelNo: true, recdUnitName: true,
+      id: true, serialNo: true, recdModelNo: true, recdUnitName: true, dgSerialNo: true, dgModelNo: true, dgMake: true,
       product: { select: { name: true, model: true } },
       site: { select: { id: true, companyName: true, address: true, dgModel: true, dgCapacityKva: true, dgMake: true, dgSerialNo: true } },
     },
@@ -523,9 +523,10 @@ serviceReportsRouter.get("/direct-options", async (req: AuthenticatedRequest, re
       // The equipment details saved with THIS unit (and its site), exactly as typed on the New Order form; null = not entered.
       equipment: {
         recdUnit: u.recdUnitName, recdModelNo: u.recdModelNo, recdSerialNo: u.serialNo,
-        dgMake: u.site?.dgMake ?? null, dgModelNo: u.site?.dgModel ?? null, dgSerialNo: u.site?.dgSerialNo ?? null,
+        // The unit's OWN DG details; a unit from before they were per unit falls back to its site's single DG values.
+        dgMake: u.dgMake ?? u.site?.dgMake ?? null, dgModelNo: effectiveDgModel(u, u.site), dgSerialNo: u.dgSerialNo ?? u.site?.dgSerialNo ?? null,
       },
-      site: u.site ? { id: u.site.id, name: u.site.companyName, address: u.site.address, dgModel: u.site.dgModel, dgCapacityKva: u.site.dgCapacityKva != null ? Number(u.site.dgCapacityKva) : null } : null,
+      site: u.site ? { id: u.site.id, name: u.site.companyName, address: u.site.address, dgModel: effectiveDgModel(u, u.site), dgCapacityKva: u.site.dgCapacityKva != null ? Number(u.site.dgCapacityKva) : null } : null,
       openTicket: tickets.find((t) => t.unitId === u.id) ? { id: tickets.find((t) => t.unitId === u.id)!.id, ticketNumber: tickets.find((t) => t.unitId === u.id)!.ticketNumber } : null,
       openDirectReport: openReports.find((r) => r.unitId === u.id) ?? null,
     })),
@@ -539,7 +540,7 @@ serviceReportsRouter.get("/:id", async (req: AuthenticatedRequest, res) => {
   const [customer, site, unit] = await Promise.all([
     prisma.customer.findUnique({ where: { id: report.customerId }, select: { name: true } }),
     report.siteId ? prisma.site.findUnique({ where: { id: report.siteId }, select: { companyName: true, address: true, dgModel: true, dgCapacityKva: true, dgMake: true, dgSerialNo: true } }) : null,
-    report.unitId ? prisma.recdUnit.findUnique({ where: { id: report.unitId }, select: { serialNo: true, recdModelNo: true, recdUnitName: true, product: { select: { name: true, model: true } } } }) : null,
+    report.unitId ? prisma.recdUnit.findUnique({ where: { id: report.unitId }, select: { serialNo: true, recdModelNo: true, recdUnitName: true, dgSerialNo: true, dgModelNo: true, dgMake: true, product: { select: { name: true, model: true } } } }) : null,
   ]);
   const open = report.status === SERVICE_REPORT_STATUS.DRAFT;
   res.json({
@@ -548,7 +549,8 @@ serviceReportsRouter.get("/:id", async (req: AuthenticatedRequest, res) => {
     amcDetails: report.amcOrder
       ? { ref: amcRef(report.amcOrder.id), poNo: report.amcOrder.poNo, poDate: dateOnly(report.amcOrder.poDate), location: report.amcOrder.location, visitsPerYear: report.amcOrder.amcFrequencyPerYear }
       : null,
-    site: site ? { name: site.companyName, address: site.address, dgModel: site.dgModel, dgCapacityKva: site.dgCapacityKva } : null,
+    // The "DG" row shows the selected unit's own DG Model No when it has one, else the site's (see effectiveDgModel) - never both.
+    site: site ? { name: site.companyName, address: site.address, dgModel: effectiveDgModel(unit, site), dgCapacityKva: site.dgCapacityKva } : null,
     // The serial printed on the report is the snapshot taken when it was written; the live unit only supplies the model.
     unit: report.unitId || report.unitSerialNo ? { serialNo: report.unitSerialNo ?? unit?.serialNo ?? null, model: unit?.product ? `${unit.product.name} (${unit.product.model})` : null } : null,
     // The six equipment details of the report's selected unit and site; null (nothing shown) for older reports whose unit and site have none.
@@ -807,7 +809,7 @@ async function pdfContext(report: ReportRow): Promise<Omit<ServiceReportPdfInput
   const [customer, site, unit, engineer] = await Promise.all([
     prisma.customer.findUnique({ where: { id: report.customerId }, select: { name: true } }),
     report.siteId ? prisma.site.findUnique({ where: { id: report.siteId }, select: { companyName: true, address: true, dgModel: true, dgCapacityKva: true, dgMake: true, dgSerialNo: true } }) : null,
-    report.unitId ? prisma.recdUnit.findUnique({ where: { id: report.unitId }, select: { serialNo: true, recdModelNo: true, recdUnitName: true, product: { select: { name: true, model: true } } } }) : null,
+    report.unitId ? prisma.recdUnit.findUnique({ where: { id: report.unitId }, select: { serialNo: true, recdModelNo: true, recdUnitName: true, dgSerialNo: true, dgModelNo: true, dgMake: true, product: { select: { name: true, model: true } } } }) : null,
     prisma.user.findUnique({ where: { id: report.createdById }, select: { name: true } }),
   ]);
   return {
@@ -830,7 +832,7 @@ async function pdfContext(report: ReportRow): Promise<Omit<ServiceReportPdfInput
     // The serial printed is the one recorded when the report was written (AMC) - not whatever the unit row says today.
     recdSerial: report.unitSerialNo ?? unit?.serialNo ?? null,
     recdModel: unit?.product ? `${unit.product.name} (${unit.product.model})` : null,
-    dgModel: site?.dgModel ?? null,
+    dgModel: effectiveDgModel(unit, site),
     dgCapacityKva: site?.dgCapacityKva != null ? Number(site.dgCapacityKva) : null,
     equipment: reportEquipment({ serialNo: report.unitSerialNo ?? unit?.serialNo ?? null, unit, site }),
     visitDate: report.visitDate,
@@ -1096,7 +1098,7 @@ async function signingView(report: ReportRow) {
   const [customer, site, unit] = await Promise.all([
     prisma.customer.findUnique({ where: { id: report.customerId }, select: { name: true } }),
     report.siteId ? prisma.site.findUnique({ where: { id: report.siteId }, select: { companyName: true, address: true, dgModel: true, dgCapacityKva: true } }) : null,
-    report.unitId ? prisma.recdUnit.findUnique({ where: { id: report.unitId }, select: { serialNo: true, product: { select: { name: true, model: true } } } }) : null,
+    report.unitId ? prisma.recdUnit.findUnique({ where: { id: report.unitId }, select: { serialNo: true, dgModelNo: true, product: { select: { name: true, model: true } } } }) : null,
   ]);
   return {
     id: report.id,
@@ -1114,7 +1116,7 @@ async function signingView(report: ReportRow) {
     remarks: report.remarks,
     engineer: { name: report.createdBy?.name ?? "" },
     customerName: customer?.name ?? null,
-    site: site ? { name: site.companyName, address: site.address, dgModel: site.dgModel, dgCapacityKva: site.dgCapacityKva } : null,
+    site: site ? { name: site.companyName, address: site.address, dgModel: effectiveDgModel(unit, site), dgCapacityKva: site.dgCapacityKva } : null,
     unit: report.unitId || report.unitSerialNo ? { serialNo: report.unitSerialNo ?? unit?.serialNo ?? null, model: unit?.product ? `${unit.product.name} (${unit.product.model})` : null } : null,
   };
 }

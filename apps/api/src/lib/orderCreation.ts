@@ -122,6 +122,18 @@ function mapForeignKeyRace(err: unknown): unknown {
   return err;
 }
 
+/** What is typed for ONE unit on the New Order form (all optional text). */
+export interface UnitDetailInput { modelNo?: string; unitName?: string; dgSerialNo?: string; dgModelNo?: string; dgMake?: string }
+
+/** The equipment columns of one unit row; a box left empty is simply not saved. */
+const unitEquipment = (d?: UnitDetailInput) => ({
+  recdModelNo: d?.modelNo || undefined,
+  recdUnitName: d?.unitName || undefined,
+  dgSerialNo: d?.dgSerialNo || undefined,
+  dgModelNo: d?.dgModelNo || undefined,
+  dgMake: d?.dgMake || undefined,
+});
+
 export interface NewOrderInput {
   customerId: string;
   productId: string;
@@ -136,9 +148,9 @@ export interface NewOrderInput {
   /** DG / RECD capacity (kVA) of the first item row. */
   capacityKva?: number;
   /** More item rows saved under this same order and PO number (the first row is productId / quantity / serials above). */
-  extraItems?: { productId: string; quantity: number; capacityKva?: number; serials: string[]; unitDetails?: { modelNo?: string; unitName?: string }[] }[];
-  /** Optional typed RECD details per unit (same order as `serials`) and DG details for the site. Empty / missing means "not entered". */
-  unitDetails?: { modelNo?: string; unitName?: string }[];
+  extraItems?: { productId: string; quantity: number; capacityKva?: number; serials: string[]; unitDetails?: UnitDetailInput[] }[];
+  /** Optional typed details per unit (same order as `serials`): RECD Model No / Unit and the unit's own DG Serial No / Model No / Make; and DG details for the site. Empty / missing means "not entered". */
+  unitDetails?: UnitDetailInput[];
   dg?: { serialNo?: string; model?: string; make?: string };
   salesEngineerId: string;
   /** The caller asked to allow a duplicate PO (honoured only for administrator roles). */
@@ -172,6 +184,8 @@ export async function createNewOrder(input: NewOrderInput) {
           poDate: input.poDate ? new Date(input.poDate) : undefined,
           poDuplicateFlag,
           salesEngineerId: input.salesEngineerId,
+          // The site keeps its own single set of DG values only for callers that still send them at order level; per-unit DG details live on each unit and are never
+          // copied onto the site (a unit that left a box empty must not pick up another unit's value).
           site: { create: { currentStageId: firstStage.id, dgSerialNo: input.dg?.serialNo || undefined, dgModel: input.dg?.model || undefined, dgMake: input.dg?.make || undefined } },
         },
         include: { site: true },
@@ -179,8 +193,7 @@ export async function createNewOrder(input: NewOrderInput) {
       await tx.recdUnit.createMany({
         data: input.serials.map((serialNo, i) => ({
           serialNo, orderId: created.id, siteId: created.site?.id, productId: input.productId,
-          recdModelNo: input.unitDetails?.[i]?.modelNo || undefined,
-          recdUnitName: input.unitDetails?.[i]?.unitName || undefined,
+          ...unitEquipment(input.unitDetails?.[i]),
         })),
       });
       // Extra item rows: each is an OrderLineItem of THIS order (so it shares the order id and PO number), with its own units and serials.
@@ -189,8 +202,7 @@ export async function createNewOrder(input: NewOrderInput) {
         await tx.recdUnit.createMany({
           data: item.serials.map((serialNo, i) => ({
             serialNo, orderId: created.id, siteId: created.site?.id, productId: item.productId, lineItemId: li.id,
-            recdModelNo: item.unitDetails?.[i]?.modelNo || undefined,
-            recdUnitName: item.unitDetails?.[i]?.unitName || undefined,
+            ...unitEquipment(item.unitDetails?.[i]),
           })),
         });
       }

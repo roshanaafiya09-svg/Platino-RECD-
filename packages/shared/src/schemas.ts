@@ -105,8 +105,8 @@ export const googleLoginSchema = z.object({
 /** Free-text equipment detail typed on the New Order form: trimmed, optional, empty means "not entered". */
 const equipmentText = z.string().trim().max(120).optional();
 
-/** The typed RECD details of ONE unit (same position as its serial in recdSerials). */
-export const recdUnitDetailSchema = z.object({ modelNo: equipmentText, unitName: equipmentText });
+/** The typed details of ONE unit (same position as its serial in recdSerials): its RECD Model No / RECD Unit and its own DG Serial No / DG Model No / DG Make. */
+export const recdUnitDetailSchema = z.object({ modelNo: equipmentText, unitName: equipmentText, dgSerialNo: equipmentText, dgModelNo: equipmentText, dgMake: equipmentText });
 
 /** DG / RECD capacity of one item row (kVA). */
 const itemCapacityKva = z.number().positive("Capacity must be more than 0").max(100000).optional();
@@ -152,7 +152,7 @@ export const createOrderSchema = z.object({
   capacityKva: itemCapacityKva,
   /** More item rows under the SAME order and PO number (the first row is the fields above). Empty / missing = a single-item order, as before. */
   extraItems: z.array(newOrderItemSchema).max(30).optional(),
-  /** Optional DG details of the site (one DG per order/site). */
+  /** Optional DG details for the whole order's site. Older callers only; the New Order form sends each unit's own DG details in recdUnitDetails instead. */
   dgSerialNo: equipmentText,
   dgModel: equipmentText,
   dgMake: equipmentText,

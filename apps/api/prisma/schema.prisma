@@ -943,6 +943,10 @@ model RecdUnit {
   /// Free-text equipment details typed on the New Order form (all optional; legacy units have none). The RECD serial is serialNo above.
   recdModelNo    String?
   recdUnitName   String?
+  /// The DG details of THIS physical unit (typed on the New Order form, one set per unit). Null on older units: reports then fall back to the site's single DG values.
+  dgSerialNo     String?
+  dgModelNo      String?
+  dgMake         String?
   createdAt  DateTime       @default(now())
   updatedAt  DateTime       @updatedAt
 

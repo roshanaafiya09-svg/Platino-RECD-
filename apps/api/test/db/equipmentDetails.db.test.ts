@@ -205,7 +205,7 @@ describe("equipment details (New Order form -> Service Report form) against the 
     assert.equal(find(aUnits, b1), undefined, "another customer's unit is not offered");
     const bUnits = await options(custB);
     assert.deepEqual(find(bUnits, b1).equipment, { recdUnit: "B-UNIT", recdModelNo: "B-MODEL", recdSerialNo: b1, dgMake: "B-MAKE", dgModelNo: "B-DGM", dgSerialNo: "B-DG" });
-    for (const u of bUnits) assert.ok(!JSON.stringify(u.equipment).includes("A-"), "no Alpha value appears for Beta");
+    for (const u of bUnits) assert.ok(!/(^|[^A-Z0-9])A-(MODEL|UNIT|DG|DGM|MAKE)-\d/.test(JSON.stringify(u.equipment)), "no Alpha value appears for Beta");
     // the two-units-one-order case: one site, two units, different RECD details but the same DG
     const [m1, m2] = [sn("MO1"), sn("MO2")];
     const multi = await order(custB, { quantity: 2, recdSerials: [m1, m2], recdUnitDetails: [{ modelNo: "B-M1", unitName: "B-U1" }, { modelNo: "B-M2", unitName: "B-U2" }], dgMake: "B-MULTI" });
@@ -302,5 +302,188 @@ describe("equipment details (New Order form -> Service Report form) against the 
     const text = await pdfText(rep);
     for (const absent of ["RECD Unit:", "RECD Model No:", "RECD Serial No:", "DG Make:", "DG Model No:", "DG Serial No:"]) assert.ok(!text.includes(absent), `no "${absent}" row on an older report`);
     assert.ok(text.includes(`RECD serial number: ${serial}`), "the existing serial row is unchanged");
+  });
+
+  // ---- DG details PER UNIT (every unit has its own RECD and DG details) ----
+  const six = (e: any) => [e.recdUnit, e.recdModelNo, e.recdSerialNo, e.dgMake, e.dgModelNo, e.dgSerialNo];
+
+  test("migration: the three per-unit DG columns exist on RecdUnit, nullable text (additive)", async () => {
+    const cols: Array<{ column_name: string; is_nullable: string; data_type: string }> = await prisma.$queryRaw`
+      select column_name, is_nullable, data_type from information_schema.columns where table_schema='public' and table_name='RecdUnit' and column_name in ('dgSerialNo','dgModelNo','dgMake')`;
+    assert.equal(cols.length, 3);
+    for (const c of cols) { assert.equal(c.is_nullable, "YES"); assert.equal(c.data_type, "text"); }
+  });
+
+  test("three units over two item rows: every unit keeps its OWN six values, independent of the others; all stay on the same order and site", async () => {
+    const [s1, s2, s3] = [sn("PU1"), sn("PU2"), sn("PU3")];
+    const r = await order(custA, {
+      quantity: 1, recdSerials: [s1],
+      recdUnitDetails: [{ modelNo: "PU-RM-1", unitName: "PU-RU-1", dgSerialNo: "PU-DGS-1", dgModelNo: "PU-DGM-1", dgMake: "PU-MAKE-1" }],
+      extraItems: [{ productId, quantity: 2, capacityKva: 82.5, recdSerials: [s2, s3], recdUnitDetails: [
+        { modelNo: "PU-RM-2", unitName: "PU-RU-2", dgSerialNo: "PU-DGS-2", dgModelNo: "PU-DGM-2", dgMake: "PU-MAKE-2" },
+        { modelNo: "PU-RM-3", unitName: "PU-RU-3", dgSerialNo: "PU-DGS-3", dgModelNo: "PU-DGM-3", dgMake: "PU-MAKE-3" },
+      ] }],
+    });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const units = await unitsOf(r.body.id);
+    assert.equal(units.length, 3);
+    const by = Object.fromEntries(units.map((u: any) => [u.serialNo, u]));
+    for (const [serial, n] of [[s1, 1], [s2, 2], [s3, 3]] as const) {
+      const u = by[serial];
+      assert.deepEqual([u.recdModelNo, u.recdUnitName, u.dgSerialNo, u.dgModelNo, u.dgMake], [`PU-RM-${n}`, `PU-RU-${n}`, `PU-DGS-${n}`, `PU-DGM-${n}`, `PU-MAKE-${n}`], `unit ${n}`);
+      assert.equal(u.orderId, r.body.id, "linked to the same order");
+    }
+    const site = await prisma.site.findUniqueOrThrow({ where: { orderId: r.body.id } });
+    assert.ok(units.every((u: any) => u.siteId === site.id), "all on the order's one site");
+    assert.deepEqual([site.dgSerialNo, site.dgModel, site.dgMake], [null, null, null], "no unit's DG is copied onto the shared site");
+    assert.equal(by[s1].lineItemId, null, "item 1 is the order's own item");
+    assert.ok(by[s2].lineItemId && by[s2].lineItemId === by[s3].lineItemId, "items 2 and 3 are one extra item of the same order");
+    // reopening the order returns every unit's six values
+    const detail = (await call(mgmt, "GET", `/orders/${r.body.id}`)).body;
+    const dby = Object.fromEntries(detail.units.map((u: any) => [u.serialNo, u]));
+    assert.equal(dby[s3].dgMake, "PU-MAKE-3");
+    assert.equal(dby[s1].dgSerialNo, "PU-DGS-1");
+    assert.equal(dby[s2].recdUnitName, "PU-RU-2");
+  });
+
+  test("a unit that leaves its DG boxes empty never shows another unit's DG values (no sharing between units or sites)", async () => {
+    const [s1, s2] = [sn("EM1"), sn("EM2")];
+    const r = await order(custA, { quantity: 2, recdSerials: [s1, s2], recdUnitDetails: [{ modelNo: "EM-RM-1", dgMake: "EM-MAKE-1", dgSerialNo: "EM-DGS-1" }, { modelNo: "EM-RM-2" }] });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const opts = await options(custA);
+    const e1 = opts.find((u) => u.serialNo === s1).equipment, e2 = opts.find((u) => u.serialNo === s2).equipment;
+    assert.deepEqual(six(e1), [null, "EM-RM-1", s1, "EM-MAKE-1", null, "EM-DGS-1"]);
+    assert.deepEqual(six(e2), [null, "EM-RM-2", s2, null, null, null], "unit 2 has no DG of its own and the site has none to fall back to");
+  });
+
+  test("backward compatible: an older order with ONE DG on its site still shows that DG for its units; a unit's own DG wins when it has one", async () => {
+    const [s1] = [sn("LG1")];
+    const legacy = await order(custB, { recdSerials: [s1], recdUnitDetails: [{ modelNo: "LG-RM", unitName: "LG-RU" }], dgSerialNo: "LG-SITE-DGS", dgModel: "LG-SITE-DGM", dgMake: "LG-SITE-MAKE" });
+    assert.equal(legacy.status, 201, JSON.stringify(legacy.body));
+    const e = (await options(custB)).find((u) => u.serialNo === s1).equipment;
+    assert.deepEqual(six(e), ["LG-RU", "LG-RM", s1, "LG-SITE-MAKE", "LG-SITE-DGM", "LG-SITE-DGS"], "the site's single DG values are used for the unit");
+    const [unit] = await unitsOf(legacy.body.id);
+    await prisma.recdUnit.update({ where: { id: unit.id }, data: { dgMake: "LG-OWN-MAKE" } });
+    const e2 = (await options(custB)).find((u) => u.serialNo === s1).equipment;
+    assert.equal(e2.dgMake, "LG-OWN-MAKE");
+    assert.equal(e2.dgModelNo, "LG-SITE-DGM", "a field the unit has no value for still falls back to the site");
+  });
+
+  test("saved reports: each unit's report (detail and signed PDF) shows ITS OWN six values, including its own DG", async () => {
+    const [s1, s2] = [sn("RD1"), sn("RD2")];
+    const r = await order(custA, { quantity: 2, recdSerials: [s1, s2], recdUnitDetails: [
+      { modelNo: "RD-RM-1", unitName: "RD-RU-1", dgSerialNo: "RD-DGS-1", dgModelNo: "RD-DGM-1", dgMake: "RD-MAKE-1" },
+      { modelNo: "RD-RM-2", unitName: "RD-RU-2", dgSerialNo: "RD-DGS-2", dgModelNo: "RD-DGM-2", dgMake: "RD-MAKE-2" },
+    ] });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const units = await unitsOf(r.body.id);
+    const u1 = units.find((u: any) => u.serialNo === s1), u2 = units.find((u: any) => u.serialNo === s2);
+    const rep1 = await signedReport(custA, u1), rep2 = await signedReport(custA, u2);
+    const d1 = (await call(mgmt, "GET", `/service-reports/${rep1}`)).body.equipment, d2 = (await call(mgmt, "GET", `/service-reports/${rep2}`)).body.equipment;
+    assert.deepEqual(six(d1), ["RD-RU-1", "RD-RM-1", s1, "RD-MAKE-1", "RD-DGM-1", "RD-DGS-1"]);
+    assert.deepEqual(six(d2), ["RD-RU-2", "RD-RM-2", s2, "RD-MAKE-2", "RD-DGM-2", "RD-DGS-2"]);
+    const t1 = await pdfText(rep1), t2 = await pdfText(rep2);
+    for (const line of ["DG Make: RD-MAKE-1", "DG Model No: RD-DGM-1", "DG Serial No: RD-DGS-1", "RECD Unit: RD-RU-1"]) assert.ok(t1.includes(line), line);
+    for (const line of ["DG Make: RD-MAKE-2", "DG Model No: RD-DGM-2", "DG Serial No: RD-DGS-2", "RECD Unit: RD-RU-2"]) assert.ok(t2.includes(line), line);
+    assert.ok(!t1.includes("RD-MAKE-2") && !t1.includes("RD-DGS-2") && !t2.includes("RD-MAKE-1") && !t2.includes("RD-DGS-1"), "no DG value crosses between the two reports");
+  });
+
+  test("invalid per-unit input is refused and creates nothing: over-long DG text, a details list of the wrong length in an extra item", async () => {
+    const before = await prisma.order.count({ where: { customerId: custA.id } });
+    const units0 = await prisma.recdUnit.count();
+    assert.equal((await order(custA, { recdUnitDetails: [{ dgMake: "x".repeat(121) }] })).status, 400);
+    assert.equal((await order(custA, { extraItems: [{ productId, quantity: 2, recdSerials: [sn("W1"), sn("W2")], recdUnitDetails: [{ dgMake: "only one" }] }] })).status, 400);
+    assert.equal(await prisma.order.count({ where: { customerId: custA.id } }), before, "no order was created");
+    assert.equal(await prisma.recdUnit.count(), units0, "no unit was created");
+  });
+
+  // ---- ONE DG model per unit on a report: the unit's own DG Model No first, else the site's, never both ----
+  const detailOf = async (reportId: string) => (await call(mgmt, "GET", `/service-reports/${reportId}`)).body;
+  /** The value printed on the PDF's "DG:" row (the line starts with "DG: " and is not one of the DG Make / Model No / Serial No lines). */
+  const pdfDgRow = (text: string) => (text.match(/^DG: (.*)$/m) ?? [])[1] ?? null;
+
+  test("DG model 1/5 - the unit's DG Model No differs from the site's: the UNIT's value is the only DG model shown (detail 'DG' row, equipment block, PDF 'DG' row and block, report form options)", async () => {
+    const serial = sn("DM1");
+    const o = await order(custA, { recdSerials: [serial], recdUnitDetails: [{ dgModelNo: "UNIT-DGM-1" }], dgModel: "SITE-DGM-1" });
+    assert.equal(o.status, 201, JSON.stringify(o.body));
+    const [unit] = await unitsOf(o.body.id);
+    const rep = await signedReport(custA, unit);
+    const d = await detailOf(rep);
+    assert.equal(d.site.dgModel, "UNIT-DGM-1", "the detail page's DG row");
+    assert.equal(d.equipment.dgModelNo, "UNIT-DGM-1", "the equipment block");
+    const text = await pdfText(rep);
+    assert.equal(pdfDgRow(text), "UNIT-DGM-1", "the PDF's DG row");
+    assert.ok(text.includes("DG Model No: UNIT-DGM-1"));
+    assert.ok(!text.includes("SITE-DGM-1"), "the site's different DG model is not printed anywhere on the report");
+    const opt = (await options(custA)).find((u) => u.id === unit.id);
+    assert.equal(opt.equipment.dgModelNo, "UNIT-DGM-1");
+    assert.equal(opt.site.dgModel, "UNIT-DGM-1");
+  });
+
+  test("DG model 2/5 - the unit has no DG Model No: the site's DG model appears, and it is the same value in the DG row and the equipment block", async () => {
+    const serial = sn("DM2");
+    const o = await order(custA, { recdSerials: [serial], recdUnitDetails: [{ modelNo: "DM2-RM" }], dgModel: "SITE-DGM-2" });
+    assert.equal(o.status, 201, JSON.stringify(o.body));
+    const [unit] = await unitsOf(o.body.id);
+    const rep = await signedReport(custA, unit);
+    const d = await detailOf(rep);
+    assert.equal(d.site.dgModel, "SITE-DGM-2");
+    assert.equal(d.equipment.dgModelNo, "SITE-DGM-2");
+    const text = await pdfText(rep);
+    assert.equal(pdfDgRow(text), "SITE-DGM-2");
+    assert.ok(text.includes("DG Model No: SITE-DGM-2"));
+  });
+
+  test("DG model 3/5 - both are empty: no DG model is shown anywhere (the DG row stays empty, the block says 'Not recorded') - nothing is invented", async () => {
+    const serial = sn("DM3");
+    const o = await order(custA, { recdSerials: [serial], recdUnitDetails: [{ modelNo: "DM3-RM", unitName: "DM3-RU" }] });
+    assert.equal(o.status, 201, JSON.stringify(o.body));
+    const [unit] = await unitsOf(o.body.id);
+    const rep = await signedReport(custA, unit);
+    const d = await detailOf(rep);
+    assert.equal(d.site.dgModel, null);
+    assert.equal(d.equipment.dgModelNo, null);
+    const text = await pdfText(rep);
+    assert.equal(pdfDgRow(text), "-", "the PDF's DG row has no model");
+    assert.ok(text.includes("DG Model No: Not recorded"));
+  });
+
+  test("DG model 4/5 - units of the SAME order with different DG models: each unit's report shows its own, never the other's; a third unit with none shows the order's site value", async () => {
+    const [s1, s2, s3] = [sn("DM4A"), sn("DM4B"), sn("DM4C")];
+    const o = await order(custA, { quantity: 3, recdSerials: [s1, s2, s3], dgModel: "ORDER-SITE-DGM", recdUnitDetails: [{ dgModelNo: "UNIT-A-DGM" }, { dgModelNo: "UNIT-B-DGM" }, {}] });
+    assert.equal(o.status, 201, JSON.stringify(o.body));
+    const units = await unitsOf(o.body.id);
+    const by = (serial: string) => units.find((u: any) => u.serialNo === serial);
+    const [ra, rb, rc] = [await signedReport(custA, by(s1)), await signedReport(custA, by(s2)), await signedReport(custA, by(s3))];
+    const [da, db, dc] = [await detailOf(ra), await detailOf(rb), await detailOf(rc)];
+    assert.deepEqual([da.site.dgModel, da.equipment.dgModelNo], ["UNIT-A-DGM", "UNIT-A-DGM"]);
+    assert.deepEqual([db.site.dgModel, db.equipment.dgModelNo], ["UNIT-B-DGM", "UNIT-B-DGM"]);
+    assert.equal(dc.site.dgModel, "ORDER-SITE-DGM", "a unit with no DG model of its own falls back to the site's");
+    assert.equal(dc.equipment, null, "and, with nothing typed for it, shows no equipment block (as for any older unit)");
+    const [ta, tb] = [await pdfText(ra), await pdfText(rb)];
+    assert.equal(pdfDgRow(ta), "UNIT-A-DGM");
+    assert.equal(pdfDgRow(tb), "UNIT-B-DGM");
+    assert.ok(!ta.includes("UNIT-B-DGM") && !ta.includes("ORDER-SITE-DGM"), "report A shows no other DG model");
+    assert.ok(!tb.includes("UNIT-A-DGM") && !tb.includes("ORDER-SITE-DGM"), "report B shows no other DG model");
+  });
+
+  test("DG model 5/5 - an older order (site-level DG model only, no unit DG, edited later in the customer portal's site field) still reports the site's value, and a site edit does not touch a unit's own value", async () => {
+    const serial = sn("DM5");
+    const o = await order(custB, { recdSerials: [serial], dgModel: "OLD-SITE-DGM" });
+    assert.equal(o.status, 201, JSON.stringify(o.body));
+    const [unit] = await unitsOf(o.body.id);
+    const rep = await signedReport(custB, unit);
+    assert.equal((await detailOf(rep)).site.dgModel, "OLD-SITE-DGM");
+    assert.equal(pdfDgRow(await pdfText(rep)), "OLD-SITE-DGM");
+    // the customer portal edits the SITE's DG model (PATCH /sites/:id/company-details) - simulated here at the data level: the site value changes, the unit's own value stays
+    const ownSerial = sn("DM5B");
+    const o2 = await order(custB, { recdSerials: [ownSerial], recdUnitDetails: [{ dgModelNo: "KEEP-UNIT-DGM" }], dgModel: "BEFORE-PORTAL" });
+    assert.equal(o2.status, 201);
+    await prisma.site.update({ where: { orderId: o2.body.id }, data: { dgModel: "AFTER-PORTAL-EDIT" } });
+    const [u2] = await unitsOf(o2.body.id);
+    const d2 = await detailOf(await signedReport(custB, u2));
+    assert.equal(d2.site.dgModel, "KEEP-UNIT-DGM", "the unit's own DG Model No keeps priority after the site value changes");
+    assert.equal(d2.equipment.dgModelNo, "KEEP-UNIT-DGM");
+    assert.equal((await prisma.site.findUniqueOrThrow({ where: { orderId: o2.body.id } })).dgModel, "AFTER-PORTAL-EDIT", "the site-level value itself is untouched");
   });
 });

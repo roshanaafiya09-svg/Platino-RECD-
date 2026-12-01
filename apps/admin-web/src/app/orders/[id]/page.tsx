@@ -31,7 +31,11 @@ interface OrderDetail {
   poNumber: string | null;
   poDate: string | null;
   poDuplicateFlag: boolean;
-  units: Array<{ id: string; serialNo: string | null; status: string; product: { name: string; model: string } }>;
+  units: Array<{
+    id: string; serialNo: string | null; status: string; product: { name: string; model: string };
+    /** Typed on the New Order form: this unit's RECD details and its own DG details (null = not entered). */
+    recdModelNo: string | null; recdUnitName: string | null; dgSerialNo: string | null; dgModelNo: string | null; dgMake: string | null;
+  }>;
   customer: {
     id: string;
     name: string;
@@ -50,6 +54,10 @@ interface OrderDetail {
     companyName: string | null;
     gpsLat: string | null;
     gpsLng: string | null;
+    /** The single DG values of an older order (before DG details were per unit): shown for a unit that has none of its own. */
+    dgSerialNo: string | null;
+    dgModel: string | null;
+    dgMake: string | null;
     currentStage: { label: string };
     assignedEngineer: { name: string } | null;
     vendor: { name: string } | null;
@@ -273,8 +281,13 @@ export default function OrderDetailPage() {
         </p>
         {order.units.length === 0 && <p className="text-sm text-gray-400">No units recorded.</p>}
         <div className="divide-y divide-gray-100">
-          {order.units.map((u) => (
-            <div key={u.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+          {order.units.map((u) => {
+            // The unit's own DG details; an older unit (from before they were per unit) falls back to its order's single DG values.
+            const dg = { make: u.dgMake ?? order.site?.dgMake ?? null, model: u.dgModelNo ?? order.site?.dgModel ?? null, serial: u.dgSerialNo ?? order.site?.dgSerialNo ?? null };
+            const hasEquipment = !!(u.recdModelNo || u.recdUnitName || u.dgMake || u.dgModelNo || u.dgSerialNo || order.site?.dgMake || order.site?.dgSerialNo);
+            return (
+            <div key={u.id} className="py-2" data-testid="order-unit">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm text-gray-700">{u.product.name} ({u.product.model})</span>
               {u.serialNo ? (
                 <span className="font-mono text-xs font-semibold">{u.serialNo}</span>
@@ -300,7 +313,23 @@ export default function OrderDetailPage() {
                 <span className="badge badge-accent">serial pending</span>
               )}
             </div>
-          ))}
+            {hasEquipment && (
+              <dl className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 rounded-lg bg-gray-50 p-3 text-xs sm:grid-cols-2" data-testid="order-unit-equipment">
+                {([
+                  ["RECD Unit", u.recdUnitName, "DG Make", dg.make],
+                  ["RECD Model No", u.recdModelNo, "DG Model No", dg.model],
+                  ["RECD Serial No", u.serialNo, "DG Serial No", dg.serial],
+                ] as const).map(([lk, lv, rk, rv]) => (
+                  <div key={lk} className="contents">
+                    <div><dt className="text-gray-500">{lk}</dt><dd className="font-medium text-gray-800 break-words">{lv || "Not recorded"}</dd></div>
+                    <div><dt className="text-gray-500">{rk}</dt><dd className="font-medium text-gray-800 break-words">{rv || "Not recorded"}</dd></div>
+                  </div>
+                ))}
+              </dl>
+            )}
+            </div>
+            );
+          })}
         </div>
       </section>
 
