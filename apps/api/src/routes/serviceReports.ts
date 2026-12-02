@@ -1097,8 +1097,8 @@ serviceReportsRouter.post("/:id/sign", async (req: SigningRequest, res) => {
 async function signingView(report: ReportRow) {
   const [customer, site, unit] = await Promise.all([
     prisma.customer.findUnique({ where: { id: report.customerId }, select: { name: true } }),
-    report.siteId ? prisma.site.findUnique({ where: { id: report.siteId }, select: { companyName: true, address: true, dgModel: true, dgCapacityKva: true } }) : null,
-    report.unitId ? prisma.recdUnit.findUnique({ where: { id: report.unitId }, select: { serialNo: true, dgModelNo: true, product: { select: { name: true, model: true } } } }) : null,
+    report.siteId ? prisma.site.findUnique({ where: { id: report.siteId }, select: { companyName: true, address: true, dgModel: true, dgCapacityKva: true, dgMake: true, dgSerialNo: true } }) : null,
+    report.unitId ? prisma.recdUnit.findUnique({ where: { id: report.unitId }, select: { serialNo: true, recdModelNo: true, recdUnitName: true, dgSerialNo: true, dgModelNo: true, dgMake: true, product: { select: { name: true, model: true } } } }) : null,
   ]);
   return {
     id: report.id,
@@ -1118,6 +1118,8 @@ async function signingView(report: ReportRow) {
     customerName: customer?.name ?? null,
     site: site ? { name: site.companyName, address: site.address, dgModel: effectiveDgModel(unit, site), dgCapacityKva: site.dgCapacityKva } : null,
     unit: report.unitId || report.unitSerialNo ? { serialNo: report.unitSerialNo ?? unit?.serialNo ?? null, model: unit?.product ? `${unit.product.name} (${unit.product.model})` : null } : null,
+    // The SAME six equipment details, from the same selected unit and site, as the staff detail view and the PDF (null when there are none).
+    equipment: reportEquipment({ serialNo: report.unitSerialNo ?? unit?.serialNo ?? null, unit, site }),
   };
 }
 

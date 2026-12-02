@@ -7,6 +7,7 @@ import { AMC_TYPE_LABELS, SERVICE_REPORT_STATUS_LABELS, type ServiceReportStatus
 import { api } from "@/lib/apiClient";
 import { apiErrorMessage } from "@/lib/apiError";
 import { formatDate } from "@/lib/format";
+import { unitDgModel } from "@/lib/unitDg";
 import { downloadReportPdf } from "@/lib/reportFiles";
 import { reportStatusPill } from "@/lib/serviceReportUi";
 import { useAuth } from "@/components/AuthContext";
@@ -18,6 +19,8 @@ interface UnitHistory {
   unit: {
     id: string;
     serialNo: string | null;
+    /** The unit's own DG Model No (empty on older orders: the site's DG model is shown then). */
+    dgModelNo: string | null;
     status: string;
     /** Computed by the API from the unit's own warranty columns (shared status rules). */
     warranty: UnitWarranty;
@@ -114,7 +117,7 @@ export default function RecdUnitDetailPage() {
   }
 
   const { unit, complaints, amcOrders, complaintsVisible, amcVisible } = data;
-  const dg = [unit.site?.dgModel, unit.site?.dgCapacityKva != null ? `${unit.site.dgCapacityKva} kVA` : null].filter(Boolean).join(" · ");
+  const dg = [unitDgModel(unit, unit.site), unit.site?.dgCapacityKva != null ? `${unit.site.dgCapacityKva} kVA` : null].filter(Boolean).join(" · ");
 
   return (
     <div className="space-y-6 max-w-5xl" data-testid="recd-unit-detail-page">

@@ -6,6 +6,7 @@ import { api } from "@/lib/apiClient";
 import { apiErrorMessage } from "@/lib/apiError";
 import { cleanMobile, mobileFieldError } from "@/lib/mobileInput";
 import { AMC_TYPE_LABELS } from "@recd/shared";
+import { unitDgModel } from "@/lib/unitDg";
 import { contractStatusLabel, contractStatusPill, daysText, formatDay } from "@/lib/amcUi";
 import { EditDialog, HistoryDialog, RenewDialog, type ContractTarget } from "@/components/AmcContractDialogs";
 
@@ -39,6 +40,8 @@ interface AmcOrderRow {
 interface CustomerUnit {
   id: string;
   serialNo: string | null;
+  /** The unit's own DG Model No (empty on older orders: the site's DG model is shown then). */
+  dgModelNo: string | null;
   status: string;
   product: { name: string; model: string };
   site: { companyName: string | null; dgModel: string | null; dgCapacityKva: string | number | null } | null;
@@ -555,7 +558,7 @@ export default function AmcOrdersPage() {
                           <span className="font-mono text-xs font-semibold">{u.serialNo}</span>
                           <span className="block text-xs text-gray-500">
                             {u.product.name} ({u.product.model}){u.site?.companyName ? ` · ${u.site.companyName}` : ""}
-                            {u.site?.dgModel ? ` · DG ${u.site.dgModel}` : ""}
+                            {unitDgModel(u, u.site) ? ` · DG ${unitDgModel(u, u.site)}` : ""}
                           </span>
                         </span>
                       </label>

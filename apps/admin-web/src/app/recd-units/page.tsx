@@ -4,11 +4,14 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { api } from "@/lib/apiClient";
 import { formatDay } from "@/lib/amcUi";
+import { unitDgModel } from "@/lib/unitDg";
 import { warrantyStatusLabel, warrantyStatusPill, type UnitWarranty } from "@/lib/warrantyUi";
 
 interface UnitRow {
   id: string;
   serialNo: string | null;
+  /** The unit's own DG Model No (empty on older orders: the site's DG model is shown then). */
+  dgModelNo: string | null;
   status: string;
   product: { name: string; model: string };
   order: { id: string; orderNumber: string; poNumber: string | null; customer: { name: string } };
@@ -107,8 +110,8 @@ function RecdUnitsInner() {
                   {u.site ? <Link href={`/sites/${u.site.id}`} className="hover:underline">{u.site.companyName ?? "Not set"}</Link> : "—"}
                 </td>
                 <td className="px-3 py-2 text-xs">
-                  {u.site?.dgModel || u.site?.dgCapacityKva != null
-                    ? [u.site?.dgModel, u.site?.dgCapacityKva != null ? `${u.site.dgCapacityKva} kVA` : null].filter(Boolean).join(" · ")
+                  {unitDgModel(u, u.site) || u.site?.dgCapacityKva != null
+                    ? [unitDgModel(u, u.site), u.site?.dgCapacityKva != null ? `${u.site.dgCapacityKva} kVA` : null].filter(Boolean).join(" · ")
                     : <span className="text-gray-400">Not recorded</span>}
                 </td>
                 <td className="px-3 py-2">{u.site?.region?.name ?? "—"}</td>

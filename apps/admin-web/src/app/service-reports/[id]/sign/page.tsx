@@ -33,6 +33,8 @@ interface ReportDetail {
   customerName: string | null;
   site: { name: string | null; address: string | null; dgModel: string | null; dgCapacityKva: string | number | null } | null;
   unit: { serialNo: string | null; model: string | null } | null;
+  /** The report's six equipment details (same values as the staff detail page and the PDF); null when there are none. */
+  equipment: { recdUnit: string | null; recdModelNo: string | null; recdSerialNo: string | null; dgMake: string | null; dgModelNo: string | null; dgSerialNo: string | null } | null;
   permissions: { canCollectSignature: boolean };
 }
 
@@ -57,6 +59,7 @@ interface SigningView {
   customerName: string | null;
   site: ReportDetail["site"];
   unit: ReportDetail["unit"];
+  equipment: ReportDetail["equipment"];
 }
 
 /** The customer step shows the same screen from the smaller view: the fields it does not get are simply empty. */
@@ -66,7 +69,7 @@ function reportFromSigningView(v: SigningView): ReportDetail {
     amc: v.amc ? { id: "", ref: v.amc.ref, poNo: "", type: "", typeLabel: "" } : null,
     status: v.status, version: v.version, visitDate: v.visitDate, workPerformed: v.workPerformed, findings: v.findings, resolution: v.resolution,
     partsUsed: v.partsUsed, remarks: v.remarks, engineer: { id: "", name: v.engineer.name }, signedAt: null, signerName: null, pdfAvailable: false,
-    customerName: v.customerName, site: v.site, unit: v.unit, permissions: { canCollectSignature: true },
+    customerName: v.customerName, site: v.site, unit: v.unit, equipment: v.equipment, permissions: { canCollectSignature: true },
   };
 }
 
@@ -442,6 +445,25 @@ export default function InPersonSigningPage() {
             <dd className="font-medium text-gray-800">{value || "-"}</dd>
           </div>
         ))}
+        {report.equipment && (
+          <div className="col-span-full" data-testid="signing-equipment">
+            <dt className="mb-1 text-xs font-semibold text-gray-600">Equipment details</dt>
+            <dd>
+              <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+                {([
+                  ["RECD Unit", report.equipment.recdUnit, "DG Make", report.equipment.dgMake],
+                  ["RECD Model No", report.equipment.recdModelNo, "DG Model No", report.equipment.dgModelNo],
+                  ["RECD Serial No", report.equipment.recdSerialNo, "DG Serial No", report.equipment.dgSerialNo],
+                ] as const).map(([lk, lv, rk, rv]) => (
+                  <div key={lk} className="contents">
+                    <div><dt className="text-xs text-gray-500">{lk}</dt><dd className="font-medium text-gray-800 break-words" data-testid={`signing-eq-${lk}`}>{lv || "Not recorded"}</dd></div>
+                    <div><dt className="text-xs text-gray-500">{rk}</dt><dd className="font-medium text-gray-800 break-words" data-testid={`signing-eq-${rk}`}>{rv || "Not recorded"}</dd></div>
+                  </div>
+                ))}
+              </dl>
+            </dd>
+          </div>
+        )}
       </dl>
 
       {([
