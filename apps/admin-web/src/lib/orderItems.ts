@@ -1,10 +1,9 @@
-// The item rows of the New Order form: ONE order and ONE PO number can hold many rows, each with a DG / RECD capacity (kVA), a quantity (Nos.) and an item.
+// The item rows of the New Order form: ONE order and ONE PO number can hold many rows, each with an item and a quantity (Nos.).
 // Row 1 becomes the order's own item and the others its extra line items. Every unit of every row has its own serial number; the other RECD and DG details
 // are entered once per row and apply to all of that row's units.
 
 export interface ItemRow {
   key: number;
-  capacity: string;
   quantity: string;
   productId: string;
   /** One RECD serial number per unit of the row. */
@@ -17,7 +16,7 @@ export interface ItemRow {
   dgMake: string;
 }
 
-export const newItemRow = (key: number): ItemRow => ({ key, capacity: "", quantity: "1", productId: "", serials: [""], model: "", unitName: "", dgSerial: "", dgModel: "", dgMake: "" });
+export const newItemRow = (key: number): ItemRow => ({ key, quantity: "1", productId: "", serials: [""], model: "", unitName: "", dgSerial: "", dgModel: "", dgMake: "" });
 
 /** A row's quantity as the form uses it: a whole number from 1 to 50 (anything else counts as 1). */
 export const rowQty = (r: Pick<ItemRow, "quantity">) => Math.max(1, Math.min(50, parseInt(r.quantity, 10) || 1));
@@ -34,7 +33,6 @@ export function itemRowsProblem(rows: ItemRow[], firstProductId: string): string
     const label = `Item ${idx + 1}`;
     const productId = idx === 0 ? firstProductId : r.productId;
     if (!productId) return `${label}: please choose${idx === 0 ? " or create" : ""} a product`;
-    if (!(parseFloat(r.capacity) > 0)) return `${label}: enter the DG / RECD capacity (kVA)`;
     if (padTo(r.serials, rowQty(r)).some((v) => !v.trim())) return `${label}: enter the RECD serial number for each of the ${rowQty(r)} unit(s)`;
   }
   const upper = rows.flatMap((r) => padTo(r.serials, rowQty(r)).map((v) => v.trim().toUpperCase()));
@@ -45,7 +43,6 @@ export function itemRowsProblem(rows: ItemRow[], firstProductId: string): string
 export interface OrderItemPayload {
   productId: string;
   quantity: number;
-  capacityKva: number;
   recdSerials: string[];
   recdUnitDetails: { modelNo?: string; unitName?: string; dgSerialNo?: string; dgModelNo?: string; dgMake?: string }[];
 }
@@ -65,7 +62,6 @@ export function toOrderItems(rows: ItemRow[], firstProductId: string): { first: 
     return {
       productId: idx === 0 ? firstProductId : r.productId,
       quantity: n,
-      capacityKva: parseFloat(r.capacity),
       recdSerials: padTo(r.serials, n).map((v) => v.trim()),
       // The API stores the details on each unit, so the row's one set is sent once per unit.
       recdUnitDetails: Array.from({ length: n }, () => ({ ...details })),

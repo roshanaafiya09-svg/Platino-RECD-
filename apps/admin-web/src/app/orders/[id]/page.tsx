@@ -44,9 +44,7 @@ interface OrderDetail {
     contacts: { name: string; phone: string | null; email: string | null }[];
   };
   product: { name: string; model: string; ratingSpec: string | null; capacityKva: string | null };
-  /** DG / RECD capacity (kVA) of the order's own (first) item row; null on orders made before it was captured. */
-  capacityKva: string | null;
-  lineItems: Array<{ id: string; quantity: number; capacityKva: string | null; product: { name: string; model: string } }>;
+  lineItems: Array<{ id: string; quantity: number; product: { name: string; model: string } }>;
   salesEngineer: { name: string } | null;
   site: {
     id: string;
@@ -178,19 +176,17 @@ export default function OrderDetailPage() {
                 <thead>
                   <tr className="text-left text-xs text-gray-500">
                     <th className="py-1 pr-3 font-medium">#</th>
-                    <th className="py-1 pr-3 font-medium">DG / RECD Capacity (kVA)</th>
                     <th className="py-1 pr-3 font-medium">Quantity (Nos.)</th>
                     <th className="py-1 font-medium">Item / Product details</th>
                   </tr>
                 </thead>
                 <tbody>
                   {[
-                    { id: "primary", quantity: order.quantity, capacityKva: order.capacityKva, product: order.product },
+                    { id: "primary", quantity: order.quantity, product: order.product },
                     ...order.lineItems,
                   ].map((row, i) => (
                     <tr key={row.id} className="border-t border-gray-100 text-gray-700" data-testid={`order-detail-item-${i}`}>
                       <td className="py-1.5 pr-3 text-gray-400">{i + 1}</td>
-                      <td className="py-1.5 pr-3">{row.capacityKva != null ? parseFloat(row.capacityKva) : "—"}</td>
                       <td className="py-1.5 pr-3">{row.quantity}</td>
                       <td className="py-1.5">{row.product.name} ({row.product.model})</td>
                     </tr>

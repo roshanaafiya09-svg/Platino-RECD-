@@ -41,8 +41,6 @@ interface Product {
   id: string;
   name: string;
   model: string;
-  /** DG / RECD capacity of the catalogue item (decimal string), used to pre-fill a row's capacity. */
-  capacityKva?: string | null;
 }
 
 const EXHAUST_OPTIONS = [
@@ -116,11 +114,6 @@ function OrdersPageInner() {
       return { ...r, serials };
     }));
   }
-  function chooseProduct(key: number, productId: string) {
-    const cap = products.find((pr) => pr.id === productId)?.capacityKva;
-    setItems((prev) => prev.map((r) => (r.key === key ? { ...r, productId, capacity: r.capacity || (cap ? String(parseFloat(cap)) : "") } : r)));
-  }
-
   function load() {
     api<OrderRow[]>("/orders").then(setOrders).catch((err) => setError(err instanceof Error ? err.message : "Failed to load orders"));
     if (canManage) {
@@ -194,7 +187,6 @@ function OrdersPageInner() {
           customerId,
           productId: first.productId,
           quantity: first.quantity,
-          capacityKva: first.capacityKva,
           value: parseFloat(form.value) || 0,
           poNumber: form.poNumber.trim(),
           poDate: form.poDate ? new Date(form.poDate).toISOString() : undefined,
@@ -409,16 +401,15 @@ function OrdersPageInner() {
                   </button>
                 </div>
                 <div className="overflow-hidden rounded-lg border border-gray-200">
-                  <div className="hidden sm:grid grid-cols-[1.5rem_minmax(0,1fr)_6rem_8rem_8rem_2rem] gap-2 bg-gray-50 px-3 py-2 text-xs font-medium text-gray-500">
+                  <div className="hidden sm:grid grid-cols-[1.5rem_minmax(0,1fr)_6rem_8rem_2rem] gap-2 bg-gray-50 px-3 py-2 text-xs font-medium text-gray-500">
                     <span>#</span>
                     <span>Item / Product details</span>
                     <span>Quantity (Nos.)</span>
-                    <span>DG / RECD Capacity (kVA)</span>
                     <span>Value (₹)</span>
                     <span />
                   </div>
                   {items.map((r, idx) => (
-                    <div key={r.key} className="grid grid-cols-2 sm:grid-cols-[1.5rem_minmax(0,1fr)_6rem_8rem_8rem_2rem] items-start gap-2 border-t border-gray-200 px-3 py-2" data-testid={`order-item-row-${idx}`}>
+                    <div key={r.key} className="grid grid-cols-2 sm:grid-cols-[1.5rem_minmax(0,1fr)_6rem_8rem_2rem] items-start gap-2 border-t border-gray-200 px-3 py-2" data-testid={`order-item-row-${idx}`}>
                       <span className="hidden sm:block pt-2.5 text-xs text-gray-500">{idx + 1}</span>
                       <div className="col-span-2 sm:col-span-1">
                         <label className="sm:hidden block text-xs font-medium text-gray-500 mb-1">Item / Product details</label>
@@ -429,7 +420,7 @@ function OrdersPageInner() {
                             <input placeholder="Rating spec (optional)" className="field w-full" value={form.productRatingSpec} onChange={(e) => setForm({ ...form, productRatingSpec: e.target.value })} />
                           </div>
                         ) : (
-                          <select required aria-label={`Item ${idx + 1} product`} className="field w-full" value={r.productId} onChange={(e) => chooseProduct(r.key, e.target.value)} data-testid={`order-item-product-${idx}`}>
+                          <select required aria-label={`Item ${idx + 1} product`} className="field w-full" value={r.productId} onChange={(e) => updateItem(r.key, { productId: e.target.value })} data-testid={`order-item-product-${idx}`}>
                             <option value="">Select a product</option>
                             {products.map((pr) => (
                               <option key={pr.id} value={pr.id}>{pr.name} ({pr.model})</option>
@@ -440,10 +431,6 @@ function OrdersPageInner() {
                       <div>
                         <label className="sm:hidden block text-xs font-medium text-gray-500 mb-1">Quantity (Nos.)</label>
                         <input type="number" required min={1} max={50} aria-label={`Item ${idx + 1} quantity (Nos.)`} className="field w-full" value={r.quantity} onChange={(e) => updateItem(r.key, { quantity: e.target.value })} data-testid={`order-item-qty-${idx}`} />
-                      </div>
-                      <div>
-                        <label className="sm:hidden block text-xs font-medium text-gray-500 mb-1">DG / RECD Capacity (kVA)</label>
-                        <input type="number" required min={0} step="any" placeholder="e.g. 82.5" aria-label={`Item ${idx + 1} DG / RECD capacity (kVA)`} className="field w-full" value={r.capacity} onChange={(e) => updateItem(r.key, { capacity: e.target.value })} data-testid={`order-item-capacity-${idx}`} />
                       </div>
                       {/* The order has ONE value (not one per item): it is entered on the first row. */}
                       {idx === 0 ? (

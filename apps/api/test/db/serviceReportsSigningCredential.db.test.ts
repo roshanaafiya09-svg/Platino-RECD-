@@ -208,7 +208,7 @@ describe("signing credential against the real test database", { skip }, () => {
     const { r, token } = await started();
     const v = await viewOf(token, r);
     assert.equal(v.status, 200, JSON.stringify(v.body));
-    assert.deepEqual(Object.keys(v.body).sort(), ["amc", "customerName", "engineer", "findings", "id", "kind", "partsUsed", "remarks", "reportNumber", "resolution", "site", "status", "ticketNumber", "unit", "version", "visitDate", "workPerformed"]);
+    assert.deepEqual(Object.keys(v.body).sort(), ["amc", "customerName", "engineer", "equipment", "findings", "id", "kind", "partsUsed", "remarks", "reportNumber", "resolution", "site", "status", "ticketNumber", "unit", "version", "visitDate", "workPerformed"]);
     assert.equal(v.body.id, r.id);
     assert.equal(v.body.status, "awaiting_signature");
     assert.equal(v.body.workPerformed, fields.workPerformed);
