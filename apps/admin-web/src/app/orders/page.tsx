@@ -96,10 +96,9 @@ function OrdersPageInner() {
     allowDuplicatePo: false,
   });
   // The item rows of ONE order (one PO): row 1 becomes the order's own item, the others its extra line items. Every row has its own units, each with its own serial.
-  // Every unit has its own RECD Serial / Model No / Unit and its own DG Serial No / Model No / Make (same position as its serial).
+  // Only the serial number is per unit; the RECD Model No / Unit and DG Serial No / Model No / Make are entered once per row and apply to all its units.
   const [items, setItems] = useState<ItemRow[]>([newItemRow(1)]);
   const totalQty = totalQuantity(items);
-  const unitBlocks = items.flatMap((r, ri) => Array.from({ length: rowQty(r) }, (_, ui) => ({ r, ri, ui })));
   function updateItem(key: number, patch: Partial<ItemRow>) {
     setItems((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   }
@@ -109,12 +108,12 @@ function OrdersPageInner() {
   function removeItem(key: number) {
     setItems((prev) => (prev.length > 1 ? prev.filter((r) => r.key !== key) : prev));
   }
-  function setUnitField(key: number, field: "serials" | "models" | "names" | "dgSerials" | "dgModels" | "dgMakes", i: number, v: string) {
+  function setSerial(key: number, i: number, v: string) {
     setItems((prev) => prev.map((r) => {
       if (r.key !== key) return r;
-      const next = padTo(r[field], rowQty(r));
-      next[i] = v;
-      return { ...r, [field]: next };
+      const serials = padTo(r.serials, rowQty(r));
+      serials[i] = v;
+      return { ...r, serials };
     }));
   }
   function chooseProduct(key: number, productId: string) {
@@ -487,53 +486,64 @@ function OrdersPageInner() {
               </label>
               )}
 
-              {/* Equipment: ONE complete section per RECD unit - its RECD details on the left and its own DG details on the right. All typed text; every section is independent. */}
+              {/* Equipment: ONE section per item, whatever its quantity - RECD details on the left, DG details on the right. Only the serial number is entered per unit. */}
               <div className="space-y-3" data-testid="order-equipment">
-                {unitBlocks.map(({ r, ri, ui }, flat) => (
-                  <div key={`${r.key}-${ui}`} className="rounded-lg border border-gray-200 p-3 space-y-3" data-testid={`order-unit-section-${flat}`}>
-                    <p className="text-xs font-semibold text-gray-600">Item {ri + 1}{rowQty(r) > 1 ? ` · unit ${ui + 1} of ${rowQty(r)}` : ""}</p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
-                      <div className="space-y-3">
-                        <div>
-                          <label className="block text-xs font-medium text-gray-500 mb-1">RECD serial number</label>
-                          <input
-                            required
-                            minLength={3}
-                            maxLength={40}
-                            placeholder="Serial number"
-                            className="field w-full font-mono"
-                            value={r.serials[ui] ?? ""}
-                            onChange={(e) => setUnitField(r.key, "serials", ui, e.target.value)}
-                            data-testid={`order-serial-${flat}`}
-                          />
+                {items.map((r, ri) => {
+                  const qty = rowQty(r);
+                  // Position of this item's first unit among all units of the order (keeps one running number for the serial boxes).
+                  const firstUnit = totalQuantity(items.slice(0, ri));
+                  return (
+                    <div key={r.key} className="rounded-lg border border-gray-200 p-3 space-y-3" data-testid={`order-item-section-${ri}`}>
+                      <p className="text-xs font-semibold text-gray-600">Item {ri + 1}{qty > 1 ? ` · quantity ${qty}` : ""}</p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
+                        <div className="space-y-3">
+                          <div>
+                            <label className="block text-xs font-medium text-gray-500 mb-1">RECD serial number</label>
+                            <div className="space-y-2">
+                              {padTo(r.serials, qty).map((serial, ui) => (
+                                <input
+                                  key={ui}
+                                  required
+                                  minLength={3}
+                                  maxLength={40}
+                                  placeholder={qty > 1 ? `Serial number ${ui + 1} of ${qty}` : "Serial number"}
+                                  aria-label={`Item ${ri + 1} RECD serial number ${ui + 1} of ${qty}`}
+                                  className="field w-full font-mono"
+                                  value={serial}
+                                  onChange={(e) => setSerial(r.key, ui, e.target.value)}
+                                  data-testid={`order-serial-${firstUnit + ui}`}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-gray-500 mb-1">RECD Model No</label>
+                            <input type="text" maxLength={120} placeholder="RECD model no" className="field w-full" value={r.model} onChange={(e) => updateItem(r.key, { model: e.target.value })} data-testid={`order-recd-model-${ri}`} />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-gray-500 mb-1">RECD Unit</label>
+                            <input type="text" maxLength={120} placeholder="RECD unit" className="field w-full" value={r.unitName} onChange={(e) => updateItem(r.key, { unitName: e.target.value })} data-testid={`order-recd-unit-${ri}`} />
+                          </div>
                         </div>
-                        <div>
-                          <label className="block text-xs font-medium text-gray-500 mb-1">RECD Model No</label>
-                          <input type="text" maxLength={120} placeholder="RECD model no" className="field w-full" value={r.models[ui] ?? ""} onChange={(e) => setUnitField(r.key, "models", ui, e.target.value)} data-testid={`order-recd-model-${flat}`} />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium text-gray-500 mb-1">RECD Unit</label>
-                          <input type="text" maxLength={120} placeholder="RECD unit" className="field w-full" value={r.names[ui] ?? ""} onChange={(e) => setUnitField(r.key, "names", ui, e.target.value)} data-testid={`order-recd-unit-${flat}`} />
-                        </div>
-                      </div>
-                      <div className="space-y-3">
-                        <div>
-                          <label className="block text-xs font-medium text-gray-500 mb-1">DG Serial No</label>
-                          <input type="text" maxLength={120} placeholder="DG serial no" className="field w-full font-mono" value={r.dgSerials[ui] ?? ""} onChange={(e) => setUnitField(r.key, "dgSerials", ui, e.target.value)} data-testid={`order-dg-serial-${flat}`} />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium text-gray-500 mb-1">DG Model No</label>
-                          <input type="text" maxLength={120} placeholder="DG model no" className="field w-full" value={r.dgModels[ui] ?? ""} onChange={(e) => setUnitField(r.key, "dgModels", ui, e.target.value)} data-testid={`order-dg-model-${flat}`} />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium text-gray-500 mb-1">DG Make</label>
-                          <input type="text" maxLength={120} placeholder="DG make" className="field w-full" value={r.dgMakes[ui] ?? ""} onChange={(e) => setUnitField(r.key, "dgMakes", ui, e.target.value)} data-testid={`order-dg-make-${flat}`} />
+                        <div className="space-y-3">
+                          <div>
+                            <label className="block text-xs font-medium text-gray-500 mb-1">DG Serial No</label>
+                            <input type="text" maxLength={120} placeholder="DG serial no" className="field w-full font-mono" value={r.dgSerial} onChange={(e) => updateItem(r.key, { dgSerial: e.target.value })} data-testid={`order-dg-serial-${ri}`} />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-gray-500 mb-1">DG Model No</label>
+                            <input type="text" maxLength={120} placeholder="DG model no" className="field w-full" value={r.dgModel} onChange={(e) => updateItem(r.key, { dgModel: e.target.value })} data-testid={`order-dg-model-${ri}`} />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-medium text-gray-500 mb-1">DG Make</label>
+                            <input type="text" maxLength={120} placeholder="DG make" className="field w-full" value={r.dgMake} onChange={(e) => updateItem(r.key, { dgMake: e.target.value })} data-testid={`order-dg-make-${ri}`} />
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
-                ))}
-                <p className="text-[11px] text-gray-400">Each physical RECD has its own unique serial number - it can never be reused. Every unit has its own RECD and DG details.</p>
+                  );
+                })}
+                <p className="text-[11px] text-gray-400">Each physical RECD has its own unique serial number - it can never be reused. The other details are entered once per item and apply to all its units.</p>
               </div>
 
               <div>

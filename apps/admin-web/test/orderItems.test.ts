@@ -13,7 +13,7 @@ const page = read("apps/admin-web/src/app/orders/page.tsx");
 const detail = read("apps/admin-web/src/app/orders/[id]/page.tsx");
 
 const row = (key: number, capacity: string, quantity: string, productId: string, serials: string[], over: Partial<ItemRow> = {}): ItemRow => ({
-  ...newItemRow(key), capacity, quantity, productId, serials, models: serials.map(() => ""), names: serials.map(() => ""), ...over,
+  ...newItemRow(key), capacity, quantity, productId, serials, ...over,
 });
 // The example from the requirement: 82.5 kVA x 2, 100 kVA x 1, 125 kVA x 3
 const example = () => [row(1, "82.5", "2", "p1", ["A-1", "A-2"]), row(2, "100", "1", "p2", ["B-1"]), row(3, "125", "3", "p3", ["C-1", "C-2", "C-3"])];
@@ -110,10 +110,25 @@ test("New Order form: saving sends ONE request - row 1 as the order's own item a
   assert.match(page, /setItems\(\[newItemRow\(1\)\]\);/, "the form is reset to one empty row after saving");
 });
 
-test("New Order form: the equipment block has one RECD block per unit across ALL rows and the DG details once", () => {
-  assert.match(page, /const unitBlocks = items\.flatMap\(/);
-  assert.match(page, /unitBlocks\.map\(\(\{ r, ri, ui \}, flat\)/);
-  assert.equal((page.match(/>DG Serial No</g) ?? []).length, 1, "DG details are entered once for the order's site");
+test("New Order form: one equipment section per item whatever its quantity, with one serial box per unit", () => {
+  assert.match(page, /\{items\.map\(\(r, ri\) => \{/);
+  assert.match(page, /data-testid=\{`order-item-section-\$\{ri\}`\}/);
+  assert.match(page, /\{padTo\(r\.serials, qty\)\.map\(\(serial, ui\) => \(/);
+  assert.equal(/unitBlocks|unit \$\{ui \+ 1\} of/.test(page), false, "no repeated unit-by-unit sections");
+  assert.equal((page.match(/>DG Serial No</g) ?? []).length, 1);
+});
+
+test("an item's one set of details is saved on each of its units; items stay independent", () => {
+  const rows = [
+    row(1, "82.5", "2", "p1", ["A-1", "A-2"], { model: " M1 ", unitName: "U1", dgSerial: "DS1", dgModel: "DM1", dgMake: "MK1" }),
+    row(2, "100", "3", "p2", ["B-1", "B-2", "B-3"], { dgModel: "DM2" }),
+  ];
+  const { first, rest } = toOrderItems(rows, "p1");
+  const one = { modelNo: "M1", unitName: "U1", dgSerialNo: "DS1", dgModelNo: "DM1", dgMake: "MK1" };
+  assert.deepEqual(first.recdUnitDetails, [one, one]);
+  const two = { modelNo: undefined, unitName: undefined, dgSerialNo: undefined, dgModelNo: "DM2", dgMake: undefined };
+  assert.deepEqual(rest[0].recdUnitDetails, [two, two, two]);
+  assert.deepEqual(rest[0].recdSerials, ["B-1", "B-2", "B-3"]);
 });
 
 test("order detail page: every item row (capacity, quantity, item) and the total quantity", () => {

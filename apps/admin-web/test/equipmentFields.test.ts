@@ -13,14 +13,14 @@ const orderItemsLib = read("apps/admin-web/src/lib/orderItems.ts");
 const report = read("apps/admin-web/src/app/service-reports/DirectReportForm.tsx");
 const block = orders.slice(orders.indexOf('data-testid="order-equipment"'), orders.indexOf("Planned exhaust hookup"));
 
-test("New Order: every unit has ONE complete section with all six fields - RECD (serial, model no, unit) on the left, its own DG (serial no, model no, make) on the right", () => {
+test("New Order: every item has ONE section with all six fields - RECD (serial, model no, unit) on the left, DG (serial no, model no, make) on the right", () => {
   const at = ["RECD serial number", "RECD Model No", "RECD Unit", "DG Serial No", "DG Model No", "DG Make"].map((l) => block.indexOf(`>${l}</label>`));
   assert.ok(at.every((i) => i > 0), `all six labels found: ${at}`);
   assert.deepEqual([...at].sort((a, b) => a - b), at, "left column top to bottom, then the right column top to bottom");
-  assert.match(orders, /\{unitBlocks\.map\(\(\{ r, ri, ui \}, flat\) => \(/, "the section is rendered once per unit, so every unit (and so every item) gets all six fields");
+  assert.match(orders, /\{items\.map\(\(r, ri\) => \{/, "the section is rendered once per item, not once per unit");
   assert.match(block, /grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3/, "two columns from the small breakpoint up, one column on a phone (no horizontal overflow)");
-  // all six boxes are inside the per-unit section and read THAT unit's values (position ui of the row), never one shared value
-  for (const v of ["r.serials[ui]", "r.models[ui]", "r.names[ui]", "r.dgSerials[ui]", "r.dgModels[ui]", "r.dgMakes[ui]"]) assert.ok(block.includes(v), v);
+  // each box reads THAT item's value; only the serial is repeated per unit
+  for (const v of ["padTo(r.serials, qty)", "value={r.model}", "value={r.unitName}", "value={r.dgSerial}", "value={r.dgModel}", "value={r.dgMake}"]) assert.ok(block.includes(v), v);
   assert.equal(/form\.dg(Serial|Model|Make)/.test(orders), false, "no order-wide DG state: DG details are not shared between items");
 });
 
@@ -32,10 +32,10 @@ test("New Order: RECD serial number appears once; RECD Unit and DG Make are plai
   assert.match(orders, /Planned exhaust hookup<\/label>\s*<select className="field w-full" value=\{form\.plannedExhaustHookupType\}/);
 });
 
-test("New Order: every unit's six values are sent together (RECD and its own DG), in the order of the serials, and cleared after saving", () => {
+test("New Order: the item's details are sent for each of its units, in the order of the serials, and cleared after saving", () => {
   assert.match(orderItemsLib, /recdUnitDetails: Array\.from\(\{ length: n \}/, "details are sent per unit, in the order of the serials");
   assert.match(orderItemsLib, /recdSerials: padTo\(r\.serials, n\)\.map\(\(v\) => v\.trim\(\)\)/, "the serials are sent trimmed, one per unit");
-  for (const f of ["dgSerialNo: (r.dgSerials[i] ?? \"\").trim() || undefined", "dgModelNo: (r.dgModels[i] ?? \"\").trim() || undefined", "dgMake: (r.dgMakes[i] ?? \"\").trim() || undefined"]) assert.ok(orderItemsLib.includes(f), f);
+  for (const f of ["dgSerialNo: r.dgSerial.trim() || undefined", "dgModelNo: r.dgModel.trim() || undefined", "dgMake: r.dgMake.trim() || undefined"]) assert.ok(orderItemsLib.includes(f), f);
   assert.match(orders, /recdUnitDetails: first\.recdUnitDetails,/);
   assert.match(orders, /extraItems: rest\.length \? rest : undefined,/, "the other items travel in the same request, under the same order and PO");
   assert.match(orders, /setItems\(\[newItemRow\(1\)\]\);/);
