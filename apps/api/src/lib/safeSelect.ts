@@ -35,6 +35,17 @@ export const SITE_ORDER_SELECT = {
   poDuplicateFlag: true,
 } as const;
 
+/** An additional item row as embedded in the same responses: no commercial value. */
+export const SITE_LINE_ITEM_SELECT = {
+  id: true,
+  orderId: true,
+  productId: true,
+  quantity: true,
+  capacityKva: true,
+  createdAt: true,
+  product: true,
+} as const;
+
 /** SITE_ORDER_SELECT plus the customer and product it belongs to (the shape sites / orders screens expect). */
 export const SITE_ORDER_WITH_REFS_SELECT = {
   ...SITE_ORDER_SELECT,

@@ -111,11 +111,23 @@ export const recdUnitDetailSchema = z.object({ modelNo: equipmentText, unitName:
 /** DG / RECD capacity of one item row (kVA). */
 const itemCapacityKva = z.number().positive("Capacity must be more than 0").max(100000).optional();
 
+/** The largest money amount the database columns hold (Decimal(12,2)). */
+export const MAX_ORDER_VALUE = 9999999999.99;
+
+/** Value (Rs) of one item row - the total for the whole row, not per unit. At most two decimals. */
+const itemValueAmount = z
+  .number()
+  .nonnegative("Value cannot be negative")
+  .max(MAX_ORDER_VALUE, "Value is too large")
+  .refine((v) => /^\d+(\.\d{1,2})?$/.test(String(v)), "Value can have at most two decimals");
+
 /** One additional item row of a new order (the first item is the order's own productId / quantity / recdSerials). */
 export const newOrderItemSchema = z.object({
   productId: z.string().min(1),
   quantity: z.number().int().positive().max(50),
   capacityKva: itemCapacityKva,
+  /** Total value of this row. */
+  value: itemValueAmount.optional(),
   /** One serial per unit of this row. */
   recdSerials: z.array(recdSerialSchema),
   recdUnitDetails: z.array(recdUnitDetailSchema).optional(),
@@ -136,6 +148,8 @@ export const createOrderSchema = z.object({
   // model to support operational orders created without commercial figures yet (e.g. a
   // site added before pricing is finalized).
   value: z.number().nonnegative().optional(),
+  /** Total value of the FIRST item row. When given, every extra row needs its own value too and the server sets `value` to their sum. */
+  itemValue: itemValueAmount.optional(),
   orderDate: z.string().datetime().optional(),
   promisedDeliveryDate: z.string().datetime().optional(),
   plannedExhaustHookupType: z.string().optional(),
@@ -166,6 +180,15 @@ export const createOrderSchema = z.object({
   if (v.recdUnitDetails && v.recdUnitDetails.length !== v.quantity) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["recdUnitDetails"], message: `Give the RECD details for all ${v.quantity} unit(s), or none` });
   }
+  // Item values are all-or-none, so the order's total can never be a partial sum.
+  const rowValues = [v.itemValue, ...(v.extraItems ?? []).map((i) => i.value)];
+  if (rowValues.some((x) => x !== undefined)) {
+    if (rowValues.some((x) => x === undefined)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["itemValue"], message: "Enter the value of every item" });
+    } else if (rowValues.reduce<number>((sum, x) => sum + Math.round((x as number) * 100), 0) > Math.round(MAX_ORDER_VALUE * 100)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["itemValue"], message: "The total value is too large" });
+    }
+  }
   // A serial can belong to one unit only - across ALL rows of the order.
   const all = [...v.recdSerials, ...(v.extraItems ?? []).flatMap((i) => i.recdSerials)];
   if (new Set(all).size !== all.length) {
@@ -177,6 +200,8 @@ export const createOrderSchema = z.object({
 export const addOrderLineItemSchema = z.object({
   productId: z.string(),
   quantity: z.number().int().positive(),
+  /** Total value of the added row. Required by the API when the order records a value for every item. */
+  value: itemValueAmount.optional(),
   /** One serial per unit added. */
   recdSerials: z.array(recdSerialSchema),
 }).superRefine((v, ctx) => {

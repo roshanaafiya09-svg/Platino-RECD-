@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { canOverrideDuplicatePo, PO_DUPLICATE_OVERRIDE_ROLE_KEYS, STAGE_KEY } from "@recd/shared";
 import { prisma } from "./prisma";
 import { isOrderNumberConflict } from "./uniqueViolations";
+import { totalBaseValue } from "./orderValues";
 
 /**
  * The one place a NEW order (with its site and RECD units) is created for POST /orders and for the AI
@@ -139,6 +140,8 @@ export interface NewOrderInput {
   productId: string;
   quantity: number;
   value?: number;
+  /** Value of the first item row. When given, every extra row carries its own value and the order's value is their sum. */
+  itemValue?: number;
   orderDate?: string;
   promisedDeliveryDate?: string;
   plannedExhaustHookupType?: string | null;
@@ -148,7 +151,7 @@ export interface NewOrderInput {
   /** DG / RECD capacity (kVA) of the first item row. */
   capacityKva?: number;
   /** More item rows saved under this same order and PO number (the first row is productId / quantity / serials above). */
-  extraItems?: { productId: string; quantity: number; capacityKva?: number; serials: string[]; unitDetails?: UnitDetailInput[] }[];
+  extraItems?: { productId: string; quantity: number; capacityKva?: number; value?: number; serials: string[]; unitDetails?: UnitDetailInput[] }[];
   /** Optional typed details per unit (same order as `serials`): RECD Model No / Unit and the unit's own DG Serial No / Model No / Make; and DG details for the site. Empty / missing means "not entered". */
   unitDetails?: UnitDetailInput[];
   dg?: { serialNo?: string; model?: string; make?: string };
@@ -175,7 +178,9 @@ export async function createNewOrder(input: NewOrderInput) {
           customerId: input.customerId,
           productId: input.productId,
           quantity: input.quantity,
-          value: input.value,
+          // With item values the total is worked out here, never taken from the caller. Without them (the AI assistant) the given value is kept as before.
+          value: input.itemValue === undefined ? input.value : totalBaseValue([input.itemValue, ...(input.extraItems ?? []).map((i) => i.value)]) ?? undefined,
+          itemValue: input.itemValue,
           orderDate: input.orderDate ? new Date(input.orderDate) : undefined,
           promisedDeliveryDate: input.promisedDeliveryDate ? new Date(input.promisedDeliveryDate) : undefined,
           plannedExhaustHookupType: input.plannedExhaustHookupType ?? undefined,
@@ -198,7 +203,7 @@ export async function createNewOrder(input: NewOrderInput) {
       });
       // Extra item rows: each is an OrderLineItem of THIS order (so it shares the order id and PO number), with its own units and serials.
       for (const item of input.extraItems ?? []) {
-        const li = await tx.orderLineItem.create({ data: { orderId: created.id, productId: item.productId, quantity: item.quantity, capacityKva: item.capacityKva } });
+        const li = await tx.orderLineItem.create({ data: { orderId: created.id, productId: item.productId, quantity: item.quantity, capacityKva: item.capacityKva, value: item.value } });
         await tx.recdUnit.createMany({
           data: item.serials.map((serialNo, i) => ({
             serialNo, orderId: created.id, siteId: created.site?.id, productId: item.productId, lineItemId: li.id,

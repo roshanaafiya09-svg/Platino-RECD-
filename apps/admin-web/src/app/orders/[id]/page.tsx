@@ -44,7 +44,9 @@ interface OrderDetail {
     contacts: { name: string; phone: string | null; email: string | null }[];
   };
   product: { name: string; model: string; ratingSpec: string | null; capacityKva: string | null };
-  lineItems: Array<{ id: string; quantity: number; product: { name: string; model: string } }>;
+  /** Value of the order's own (first) item row; null on orders made before item values. `value` is the Total Base Value. */
+  itemValue: string | null;
+  lineItems: Array<{ id: string; quantity: number; value: string | null; product: { name: string; model: string } }>;
   salesEngineer: { name: string } | null;
   site: {
     id: string;
@@ -177,18 +179,20 @@ export default function OrderDetailPage() {
                   <tr className="text-left text-xs text-gray-500">
                     <th className="py-1 pr-3 font-medium">#</th>
                     <th className="py-1 pr-3 font-medium">Quantity (Nos.)</th>
-                    <th className="py-1 font-medium">Item / Product details</th>
+                    <th className="py-1 pr-3 font-medium">Item / Product details</th>
+                    <th className="py-1 text-right font-medium">Value (₹)</th>
                   </tr>
                 </thead>
                 <tbody>
                   {[
-                    { id: "primary", quantity: order.quantity, product: order.product },
+                    { id: "primary", quantity: order.quantity, value: order.itemValue, product: order.product },
                     ...order.lineItems,
                   ].map((row, i) => (
                     <tr key={row.id} className="border-t border-gray-100 text-gray-700" data-testid={`order-detail-item-${i}`}>
                       <td className="py-1.5 pr-3 text-gray-400">{i + 1}</td>
                       <td className="py-1.5 pr-3">{row.quantity}</td>
-                      <td className="py-1.5">{row.product.name} ({row.product.model})</td>
+                      <td className="py-1.5 pr-3">{row.product.name} ({row.product.model})</td>
+                      <td className="py-1.5 text-right whitespace-nowrap" data-testid={`order-detail-item-value-${i}`}>{formatOptionalRupees(row.value)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -200,9 +204,12 @@ export default function OrderDetailPage() {
             <span className="value font-semibold" data-testid="order-detail-total-quantity">{order.quantity + order.lineItems.reduce((sum, li) => sum + li.quantity, 0)}</span>
           </div>
           <div className="data-card-row">
-            <span className="label">Order value</span>
-            <span className="value font-semibold">{formatOptionalRupees(order.value)}</span>
+            <span className="label">Total Base Value</span>
+            <span className="value font-semibold" data-testid="order-detail-total-base-value">{formatOptionalRupees(order.value)}</span>
           </div>
+          {(order.itemValue === null || order.lineItems.some((li) => li.value === null)) && (
+            <p className="text-xs text-gray-500">Not every item has a recorded value, so this is the value recorded on the order, not a sum of the items.</p>
+          )}
         </section>
 
         <section className="card p-5 space-y-2">

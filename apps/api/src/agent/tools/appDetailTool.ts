@@ -56,6 +56,10 @@ async function loadDetail(docType: DocType, id: string, auth: AgentAuthContext) 
         },
       });
       if (auth.customerId && order && order.customerId !== auth.customerId) return forbidden("orders");
+      // The per-item price breakdown is staff-only.
+      if (auth.customerId && order) {
+        return { ...order, itemValue: undefined, lineItems: order.lineItems?.map((li) => ({ ...li, value: undefined })) };
+      }
       return order;
     }
     case "complaint": {

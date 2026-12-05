@@ -10,7 +10,7 @@ import { canOverrideDuplicatePo } from "@recd/shared";
 import { useAuth } from "@/components/AuthContext";
 import { DataTable } from "@/components/DataTable";
 import { formatOptionalRupees } from "@/lib/format";
-import { itemRowsProblem, newItemRow, padTo, rowQty, toOrderItems, totalQuantity, type ItemRow } from "@/lib/orderItems";
+import { itemRowsProblem, newItemRow, padTo, rowQty, toOrderItems, totalBaseValue, totalQuantity, type ItemRow } from "@/lib/orderItems";
 
 interface OrderRow {
   id: string;
@@ -86,7 +86,6 @@ function OrdersPageInner() {
     productName: "",
     productModel: "",
     productRatingSpec: "",
-    value: "",
     orderDate: today(),
     plannedExhaustHookupType: EXHAUST_OPTIONS[0].value,
     poNumber: "",
@@ -187,7 +186,8 @@ function OrdersPageInner() {
           customerId,
           productId: first.productId,
           quantity: first.quantity,
-          value: parseFloat(form.value) || 0,
+          // Each row's own value; the API adds them up into the order's Total Base Value.
+          itemValue: first.value,
           poNumber: form.poNumber.trim(),
           poDate: form.poDate ? new Date(form.poDate).toISOString() : undefined,
           allowDuplicatePo: (canOverridePo && form.allowDuplicatePo) || undefined,
@@ -212,7 +212,6 @@ function OrdersPageInner() {
         productName: "",
         productModel: "",
         productRatingSpec: "",
-        value: "",
         poNumber: "",
         poDate: "",
         allowDuplicatePo: false,
@@ -432,16 +431,10 @@ function OrdersPageInner() {
                         <label className="sm:hidden block text-xs font-medium text-gray-500 mb-1">Quantity (Nos.)</label>
                         <input type="number" required min={1} max={50} aria-label={`Item ${idx + 1} quantity (Nos.)`} className="field w-full" value={r.quantity} onChange={(e) => updateItem(r.key, { quantity: e.target.value })} data-testid={`order-item-qty-${idx}`} />
                       </div>
-                      {/* The order has ONE value (not one per item): it is entered on the first row. */}
-                      {idx === 0 ? (
-                        <div>
-                          <label className="sm:hidden block text-xs font-medium text-gray-500 mb-1">Value (₹)</label>
-                          <input type="number" min={0} required aria-label="Order value (₹)" className="field w-full" value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })} data-testid="order-value" />
-                          {items.length > 1 && <p className="mt-1 text-[11px] text-gray-400">Whole order</p>}
-                        </div>
-                      ) : (
-                        <div className="hidden sm:block" />
-                      )}
+                      <div>
+                        <label className="sm:hidden block text-xs font-medium text-gray-500 mb-1">Value (₹)</label>
+                        <input type="number" required min={0} step="0.01" aria-label={`Item ${idx + 1} value (₹)`} className="field w-full" value={r.value} onChange={(e) => updateItem(r.key, { value: e.target.value })} data-testid={`order-item-value-${idx}`} />
+                      </div>
                       <div className="col-span-2 sm:col-span-1 flex justify-end sm:pt-1.5">
                         {items.length > 1 && (
                           <button type="button" onClick={() => removeItem(r.key)} aria-label={`Remove item ${idx + 1}`} title="Remove this item" className="rounded-md px-2 py-1 text-sm text-red-600 hover:bg-red-50" data-testid={`order-item-remove-${idx}`}>✕</button>
@@ -449,9 +442,10 @@ function OrdersPageInner() {
                       </div>
                     </div>
                   ))}
-                  <div className="flex items-center justify-between gap-3 border-t border-gray-200 bg-gray-50 px-3 py-2">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 bg-gray-50 px-3 py-2">
                     <button type="button" onClick={addItem} className="text-xs font-semibold text-[var(--theme-accent)]" data-testid="order-add-item">+ Add Item</button>
                     <p className="text-sm font-semibold text-gray-800" data-testid="order-total-quantity">Total Quantity: {totalQty}</p>
+                    <p className="text-sm font-semibold text-gray-800" data-testid="order-total-base-value">Total Base Value: {formatOptionalRupees(totalBaseValue(items))}</p>
                   </div>
                 </div>
               </div>

@@ -252,6 +252,8 @@ model Order {
   plannedExhaustHookupType String?
   /// DG / RECD capacity (kVA) of the order's own (first) item row, typed on the New Order form. Optional; extra rows keep theirs on OrderLineItem.
   capacityKva              Decimal?  @db.Decimal(10, 2)
+  /// Value (Rs) of the order's own (first) item row - the total for the row. "value" above is the Total Base Value (all rows). Null on older orders.
+  itemValue                Decimal?  @db.Decimal(12, 2)
   salesEngineerId          String?
   salesEngineer            User?     @relation("SalesEngineer", fields: [salesEngineerId], references: [id])
   createdAt                DateTime  @default(now())
@@ -289,6 +291,8 @@ model OrderLineItem {
   quantity  Int
   /// DG / RECD capacity (kVA) of this item row, typed on the New Order form (null for rows added before this field existed).
   capacityKva Decimal? @db.Decimal(10, 2)
+  /// Value (Rs) of this item row - the total for the row, not per unit (null for rows added before this existed).
+  value       Decimal? @db.Decimal(12, 2)
   createdAt DateTime   @default(now())
   units     RecdUnit[]
   @@index([orderId])

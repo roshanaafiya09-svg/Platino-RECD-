@@ -8,6 +8,7 @@ import { isSerialConflict, SERIAL_RACE_MESSAGE } from "../lib/uniqueViolations";
 import { assertOrderReferences, createNewOrder, OrderCreationError } from "../lib/orderCreation";
 import { isUnitHistoryViolation, unitHistoryBlockedMessage, unitHistoryBlockers } from "../lib/unitRetention";
 import { SITE_PEOPLE_INCLUDE } from "../lib/safeSelect";
+import { lockedItemValues, totalBaseValue } from "../lib/orderValues";
 
 export const ordersRouter = Router();
 ordersRouter.use(authenticate);
@@ -75,6 +76,7 @@ ordersRouter.post("/", requirePermission(PERMISSION_KEY.MANAGE_ORDERS), async (r
       productId: data.productId,
       quantity: data.quantity,
       value: data.value,
+      itemValue: data.itemValue,
       orderDate: data.orderDate,
       promisedDeliveryDate: data.promisedDeliveryDate,
       plannedExhaustHookupType: data.plannedExhaustHookupType,
@@ -82,7 +84,7 @@ ordersRouter.post("/", requirePermission(PERMISSION_KEY.MANAGE_ORDERS), async (r
       poDate: data.poDate,
       serials: data.recdSerials,
       capacityKva: data.capacityKva,
-      extraItems: data.extraItems?.map((i) => ({ productId: i.productId, quantity: i.quantity, capacityKva: i.capacityKva, serials: i.recdSerials, unitDetails: i.recdUnitDetails })),
+      extraItems: data.extraItems?.map((i) => ({ productId: i.productId, quantity: i.quantity, capacityKva: i.capacityKva, value: i.value, serials: i.recdSerials, unitDetails: i.recdUnitDetails })),
       unitDetails: data.recdUnitDetails,
       dg: { serialNo: data.dgSerialNo, model: data.dgModel, make: data.dgMake },
       salesEngineerId: req.auth!.userId,
@@ -122,8 +124,11 @@ ordersRouter.post("/:id/line-items", requirePermission(PERMISSION_KEY.MANAGE_ORD
   let lineItem;
   try {
     lineItem = await prisma.$transaction(async (tx) => {
+      const values = await lockedItemValues(tx, orderId);
+      const { value } = parsed.data;
+      if (values.complete && value === undefined) return null;
       const li = await tx.orderLineItem.create({
-        data: { orderId, productId: parsed.data.productId, quantity: parsed.data.quantity },
+        data: { orderId, productId: parsed.data.productId, quantity: parsed.data.quantity, value },
         include: { product: true },
       });
       await tx.recdUnit.createMany({
@@ -131,6 +136,10 @@ ordersRouter.post("/:id/line-items", requirePermission(PERMISSION_KEY.MANAGE_ORD
           serialNo, orderId, siteId, productId: parsed.data.productId, lineItemId: li.id,
         })),
       });
+      // Only an order that records every item's value gets a new total; any other keeps its recorded value.
+      if (values.complete) {
+        await tx.order.update({ where: { id: orderId }, data: { value: totalBaseValue([values.itemValue, ...values.lineItems.map((x) => x.value), value])! } });
+      }
       return li;
     });
   } catch (err) {
@@ -138,6 +147,7 @@ ordersRouter.post("/:id/line-items", requirePermission(PERMISSION_KEY.MANAGE_ORD
     throw err;
   }
 
+  if (!lineItem) return res.status(400).json({ error: "Enter the value of the item being added" });
   res.status(201).json(lineItem);
 });
 
@@ -161,10 +171,15 @@ ordersRouter.delete("/:id/line-items/:lineItemId", requirePermission(PERMISSION_
   if (otherHistory.length) return res.status(409).json({ error: unitHistoryBlockedMessage(otherHistory, "unit") });
 
   try {
-    await prisma.$transaction([
-      prisma.recdUnit.deleteMany({ where: { lineItemId } }),
-      prisma.orderLineItem.delete({ where: { id: lineItemId } }),
-    ]);
+    await prisma.$transaction(async (tx) => {
+      const values = await lockedItemValues(tx, orderId);
+      await tx.recdUnit.deleteMany({ where: { lineItemId } });
+      await tx.orderLineItem.delete({ where: { id: lineItemId } });
+      if (values.complete) {
+        const rest = values.lineItems.filter((x) => x.id !== lineItemId).map((x) => x.value);
+        await tx.order.update({ where: { id: orderId }, data: { value: totalBaseValue([values.itemValue, ...rest])! } });
+      }
+    });
   } catch (err) {
     // A ticket / report was attached after the check above: the database (RESTRICT) refused, nothing was deleted.
     if (isUnitHistoryViolation(err)) return res.status(409).json({ error: unitHistoryBlockedMessage(["service history"], "unit") });

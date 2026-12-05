@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createOrderSchema } from "@recd/shared";
-import { itemRowsProblem, newItemRow, padTo, rowQty, toOrderItems, totalQuantity, type ItemRow } from "../src/lib/orderItems";
+import { itemRowsProblem, newItemRow, padTo, rowQty, toOrderItems, totalBaseValue, totalQuantity, type ItemRow } from "../src/lib/orderItems";
 
 const root = resolve(__dirname, "../../..");
 const read = (p: string) => readFileSync(resolve(root, p), "utf8").replace(/\r\n/g, "\n");
@@ -14,7 +14,7 @@ const page = read("apps/admin-web/src/app/orders/page.tsx");
 const detail = read("apps/admin-web/src/app/orders/[id]/page.tsx");
 
 const row = (key: number, quantity: string, productId: string, serials: string[], over: Partial<ItemRow> = {}): ItemRow => ({
-  ...newItemRow(key), quantity, productId, serials, ...over,
+  ...newItemRow(key), value: "100", quantity, productId, serials, ...over,
 });
 // Three items with quantities 2, 1 and 3
 const example = () => [row(1, "2", "p1", ["A-1", "A-2"]), row(2, "1", "p2", ["B-1"]), row(3, "3", "p3", ["C-1", "C-2", "C-3"])];
@@ -129,31 +129,50 @@ test("an item's one set of details is saved on each of its units; items stay ind
   assert.deepEqual(rest[0].recdSerials, ["B-1", "B-2", "B-3"]);
 });
 
-test("New Order form: the only columns are Item, Quantity, Value; the one order value is entered inside the table only", () => {
+test("New Order form: the only columns are Item, Quantity, Value; EVERY row has its own Value box", () => {
   const table = page.slice(page.indexOf('data-testid="order-items"'), page.indexOf('data-testid="order-add-item"'));
   const heads = ["Item / Product details", "Quantity (Nos.)", "Value (₹)"].map((h) => table.indexOf(`<span>${h}</span>`));
   assert.ok(heads.every((i) => i > 0), `all headers: ${heads}`);
   assert.deepEqual([...heads].sort((a, b) => a - b), heads);
-  const cells = ["order-item-product-", "order-item-qty-", 'data-testid="order-value"'].map((c) => table.indexOf(c));
+  const cells = ["order-item-product-", "order-item-qty-", "order-item-value-"].map((c) => table.indexOf(c));
   assert.deepEqual([...cells].sort((a, b) => a - b), cells, "row cells in the same order as the headers");
-  assert.equal((page.match(/value=\{form\.value\}/g) ?? []).length, 1, "no second Value box below the table");
-  assert.match(page, /value: parseFloat\(form\.value\) \|\| 0,/, "saved as the order's value, as before");
+  assert.match(table, /value=\{r\.value\} onChange=\{\(e\) => updateItem\(r\.key, \{ value: e\.target\.value \}\)\}/);
+  assert.equal(/Whole order|form\.value/.test(page), false, "no order-wide value box");
+  assert.match(page, /itemValue: first\.value,/);
+  assert.match(page, /Total Base Value: \{formatOptionalRupees\(totalBaseValue\(items\)\)\}/);
+  assert.equal(/Net Value/i.test(page + detail), false, "net value is not shown until its rule is confirmed");
+});
+
+test("Total Base Value adds the row values (not multiplied by quantity), exactly, and follows adding / removing rows", () => {
+  const rows = [row(1, "2", "p1", ["A-1", "A-2"], { value: "50000" }), row(2, "1", "p2", ["B-1"], { value: "30000" }), row(3, "3", "p3", ["C-1", "C-2", "C-3"], { value: "20000" })];
+  assert.equal(totalBaseValue(rows), 100000);
+  assert.equal(totalBaseValue(rows.slice(0, 2)), 80000);
+  assert.equal(totalBaseValue([...rows, newItemRow(4)]), 100000, "a new empty row adds nothing yet");
+  assert.equal(totalBaseValue([{ value: "0.1" }, { value: "0.2" }]), 0.3);
+});
+
+test("each row's value is required, sent with its own row, and accepted by the API schema", () => {
+  for (const bad of ["", "-1", "abc", "1.234"]) assert.match(itemRowsProblem([row(1, "1", "p1", ["AAA-1"], { value: bad })], "p1") ?? "", /^Item 1: enter the value/, bad);
+  assert.equal(itemRowsProblem([row(1, "1", "p1", ["AAA-1"], { value: "0" })], "p1"), null);
+  const { first, rest } = toOrderItems([row(1, "2", "p1", ["AAA-1", "AAA-2"], { value: "50000.50" }), row(2, "1", "p2", ["BBB-1"], { value: "30000" })], "p1");
+  assert.deepEqual([first.value, rest[0].value], [50000.5, 30000]);
+  const { value, ...firstRest } = first;
+  assert.equal(createOrderSchema.safeParse({ customerId: "c1", ...firstRest, itemValue: value, poNumber: "PO-1", extraItems: rest }).success, true);
 });
 
 test("capacity is gone: no capacityKva key in what is sent (a NaN would reach the API as null and be refused), and the API schema accepts it", () => {
   const { first, rest } = toOrderItems([row(1, "2", "p1", ["AAA-1", "AAA-2"]), row(2, "1", "p2", ["BBB-1"])], "p1");
   for (const item of [first, ...rest]) assert.equal("capacityKva" in item, false);
-  const body = JSON.parse(JSON.stringify({ customerId: "c1", ...first, poNumber: "PO-1", value: 1500, extraItems: rest }));
+  const body = JSON.parse(JSON.stringify({ customerId: "c1", ...first, itemValue: first.value, poNumber: "PO-1", extraItems: rest }));
   const parsed = createOrderSchema.safeParse(body);
   assert.equal(parsed.success, true, parsed.success ? "" : JSON.stringify(parsed.error.issues));
-  assert.equal(parsed.success && parsed.data.value, 1500, "the one order value is passed through unchanged");
   for (const src of [page, detail, read("apps/admin-web/src/lib/orderItems.ts")]) assert.equal(/DG \/ RECD Capacity|r\.capacity\b|capacityKva: (first|order|row|parseFloat)/.test(src), false);
 });
 
 test("order detail page: every item row (quantity, item) and the total quantity", () => {
   assert.match(detail, /data-testid="order-detail-items"/);
   for (const h of ["Quantity (Nos.)", "Item / Product details"]) assert.ok(detail.includes(h), h);
-  assert.match(detail, /\{ id: "primary", quantity: order\.quantity, product: order\.product \},\s*\.\.\.order\.lineItems,/, "the order's own item first, then its other rows");
+  assert.match(detail, /\{ id: "primary", quantity: order\.quantity, value: order\.itemValue, product: order\.product \},\s*\.\.\.order\.lineItems,/, "the order's own item first, then its other rows");
   assert.match(detail, /order\.quantity \+ order\.lineItems\.reduce\(\(sum, li\) => sum \+ li\.quantity, 0\)/);
   assert.match(detail, /data-testid="order-detail-total-quantity"/);
   assert.match(detail, /Customer PO/, "the PO number is still shown on the order");
