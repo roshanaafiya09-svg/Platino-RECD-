@@ -409,24 +409,17 @@ function OrdersPageInner() {
                   </button>
                 </div>
                 <div className="overflow-hidden rounded-lg border border-gray-200">
-                  <div className="hidden sm:grid grid-cols-[1.5rem_9.5rem_8rem_minmax(0,1fr)_2rem] gap-2 bg-gray-50 px-3 py-2 text-xs font-medium text-gray-500">
+                  <div className="hidden sm:grid grid-cols-[1.5rem_minmax(0,1fr)_6rem_8rem_8rem_2rem] gap-2 bg-gray-50 px-3 py-2 text-xs font-medium text-gray-500">
                     <span>#</span>
-                    <span>DG / RECD Capacity (kVA)</span>
-                    <span>Quantity (Nos.)</span>
                     <span>Item / Product details</span>
+                    <span>Quantity (Nos.)</span>
+                    <span>DG / RECD Capacity (kVA)</span>
+                    <span>Value (₹)</span>
                     <span />
                   </div>
                   {items.map((r, idx) => (
-                    <div key={r.key} className="grid grid-cols-2 sm:grid-cols-[1.5rem_9.5rem_8rem_minmax(0,1fr)_2rem] items-start gap-2 border-t border-gray-200 px-3 py-2" data-testid={`order-item-row-${idx}`}>
+                    <div key={r.key} className="grid grid-cols-2 sm:grid-cols-[1.5rem_minmax(0,1fr)_6rem_8rem_8rem_2rem] items-start gap-2 border-t border-gray-200 px-3 py-2" data-testid={`order-item-row-${idx}`}>
                       <span className="hidden sm:block pt-2.5 text-xs text-gray-500">{idx + 1}</span>
-                      <div>
-                        <label className="sm:hidden block text-xs font-medium text-gray-500 mb-1">DG / RECD Capacity (kVA)</label>
-                        <input type="number" required min={0} step="any" placeholder="e.g. 82.5" aria-label={`Item ${idx + 1} DG / RECD capacity (kVA)`} className="field w-full" value={r.capacity} onChange={(e) => updateItem(r.key, { capacity: e.target.value })} data-testid={`order-item-capacity-${idx}`} />
-                      </div>
-                      <div>
-                        <label className="sm:hidden block text-xs font-medium text-gray-500 mb-1">Quantity (Nos.)</label>
-                        <input type="number" required min={1} max={50} aria-label={`Item ${idx + 1} quantity (Nos.)`} className="field w-full" value={r.quantity} onChange={(e) => updateItem(r.key, { quantity: e.target.value })} data-testid={`order-item-qty-${idx}`} />
-                      </div>
                       <div className="col-span-2 sm:col-span-1">
                         <label className="sm:hidden block text-xs font-medium text-gray-500 mb-1">Item / Product details</label>
                         {idx === 0 && newProduct ? (
@@ -444,6 +437,24 @@ function OrdersPageInner() {
                           </select>
                         )}
                       </div>
+                      <div>
+                        <label className="sm:hidden block text-xs font-medium text-gray-500 mb-1">Quantity (Nos.)</label>
+                        <input type="number" required min={1} max={50} aria-label={`Item ${idx + 1} quantity (Nos.)`} className="field w-full" value={r.quantity} onChange={(e) => updateItem(r.key, { quantity: e.target.value })} data-testid={`order-item-qty-${idx}`} />
+                      </div>
+                      <div>
+                        <label className="sm:hidden block text-xs font-medium text-gray-500 mb-1">DG / RECD Capacity (kVA)</label>
+                        <input type="number" required min={0} step="any" placeholder="e.g. 82.5" aria-label={`Item ${idx + 1} DG / RECD capacity (kVA)`} className="field w-full" value={r.capacity} onChange={(e) => updateItem(r.key, { capacity: e.target.value })} data-testid={`order-item-capacity-${idx}`} />
+                      </div>
+                      {/* The order has ONE value (not one per item): it is entered on the first row. */}
+                      {idx === 0 ? (
+                        <div>
+                          <label className="sm:hidden block text-xs font-medium text-gray-500 mb-1">Value (₹)</label>
+                          <input type="number" min={0} required aria-label="Order value (₹)" className="field w-full" value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })} data-testid="order-value" />
+                          {items.length > 1 && <p className="mt-1 text-[11px] text-gray-400">Whole order</p>}
+                        </div>
+                      ) : (
+                        <div className="hidden sm:block" />
+                      )}
                       <div className="col-span-2 sm:col-span-1 flex justify-end sm:pt-1.5">
                         {items.length > 1 && (
                           <button type="button" onClick={() => removeItem(r.key)} aria-label={`Remove item ${idx + 1}`} title="Remove this item" className="rounded-md px-2 py-1 text-sm text-red-600 hover:bg-red-50" data-testid={`order-item-remove-${idx}`}>✕</button>
@@ -459,10 +470,6 @@ function OrdersPageInner() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-gray-500 mb-1">Value (₹)</label>
-                  <input type="number" min={0} required className="field w-full" value={form.value} onChange={(e) => setForm({ ...form, value: e.target.value })} />
-                </div>
                 <div>
                   <label className="block text-xs font-medium text-gray-500 mb-1">Order date</label>
                   <input type="date" required className="field w-full" value={form.orderDate} onChange={(e) => setForm({ ...form, orderDate: e.target.value })} />

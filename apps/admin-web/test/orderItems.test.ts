@@ -131,6 +131,17 @@ test("an item's one set of details is saved on each of its units; items stay ind
   assert.deepEqual(rest[0].recdSerials, ["B-1", "B-2", "B-3"]);
 });
 
+test("New Order form: columns are Item, Quantity, Capacity, Value; the one order value is entered inside the table only", () => {
+  const table = page.slice(page.indexOf('data-testid="order-items"'), page.indexOf('data-testid="order-add-item"'));
+  const heads = ["Item / Product details", "Quantity (Nos.)", "DG / RECD Capacity (kVA)", "Value (₹)"].map((h) => table.indexOf(`<span>${h}</span>`));
+  assert.ok(heads.every((i) => i > 0), `all headers: ${heads}`);
+  assert.deepEqual([...heads].sort((a, b) => a - b), heads);
+  const cells = ["order-item-product-", "order-item-qty-", "order-item-capacity-", 'data-testid="order-value"'].map((c) => table.indexOf(c));
+  assert.deepEqual([...cells].sort((a, b) => a - b), cells, "row cells in the same order as the headers");
+  assert.equal((page.match(/value=\{form\.value\}/g) ?? []).length, 1, "no second Value box below the table");
+  assert.match(page, /value: parseFloat\(form\.value\) \|\| 0,/, "saved as the order's value, as before");
+});
+
 test("order detail page: every item row (capacity, quantity, item) and the total quantity", () => {
   assert.match(detail, /data-testid="order-detail-items"/);
   for (const h of ["DG / RECD Capacity (kVA)", "Quantity (Nos.)", "Item / Product details"]) assert.ok(detail.includes(h), h);
