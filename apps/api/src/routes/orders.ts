@@ -8,7 +8,7 @@ import { isSerialConflict, SERIAL_RACE_MESSAGE } from "../lib/uniqueViolations";
 import { assertOrderReferences, createNewOrder, OrderCreationError } from "../lib/orderCreation";
 import { isUnitHistoryViolation, unitHistoryBlockedMessage, unitHistoryBlockers } from "../lib/unitRetention";
 import { SITE_PEOPLE_INCLUDE } from "../lib/safeSelect";
-import { lockedItemValues, totalBaseValue } from "../lib/orderValues";
+import { lockedItemValues, rowValue, totalBaseValue } from "../lib/orderValues";
 
 export const ordersRouter = Router();
 ordersRouter.use(authenticate);
@@ -77,6 +77,8 @@ ordersRouter.post("/", requirePermission(PERMISSION_KEY.MANAGE_ORDERS), async (r
       quantity: data.quantity,
       value: data.value,
       itemValue: data.itemValue,
+      unitRate: data.unitRate,
+      gstPercent: data.gstPercent,
       orderDate: data.orderDate,
       promisedDeliveryDate: data.promisedDeliveryDate,
       plannedExhaustHookupType: data.plannedExhaustHookupType,
@@ -84,7 +86,7 @@ ordersRouter.post("/", requirePermission(PERMISSION_KEY.MANAGE_ORDERS), async (r
       poDate: data.poDate,
       serials: data.recdSerials,
       capacityKva: data.capacityKva,
-      extraItems: data.extraItems?.map((i) => ({ productId: i.productId, quantity: i.quantity, capacityKva: i.capacityKva, value: i.value, serials: i.recdSerials, unitDetails: i.recdUnitDetails })),
+      extraItems: data.extraItems?.map((i) => ({ productId: i.productId, quantity: i.quantity, capacityKva: i.capacityKva, value: i.value, unitRate: i.unitRate, gstPercent: i.gstPercent, serials: i.recdSerials, unitDetails: i.recdUnitDetails })),
       unitDetails: data.recdUnitDetails,
       dg: { serialNo: data.dgSerialNo, model: data.dgModel, make: data.dgMake },
       salesEngineerId: req.auth!.userId,
@@ -125,10 +127,11 @@ ordersRouter.post("/:id/line-items", requirePermission(PERMISSION_KEY.MANAGE_ORD
   try {
     lineItem = await prisma.$transaction(async (tx) => {
       const values = await lockedItemValues(tx, orderId);
-      const { value } = parsed.data;
+      const { unitRate, gstPercent } = parsed.data;
+      const value = rowValue(parsed.data.quantity, unitRate, parsed.data.value);
       if (values.complete && value === undefined) return null;
       const li = await tx.orderLineItem.create({
-        data: { orderId, productId: parsed.data.productId, quantity: parsed.data.quantity, value },
+        data: { orderId, productId: parsed.data.productId, quantity: parsed.data.quantity, value, unitRate, gstPercent },
         include: { product: true },
       });
       await tx.recdUnit.createMany({

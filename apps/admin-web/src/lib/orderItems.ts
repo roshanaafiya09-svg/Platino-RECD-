@@ -1,13 +1,18 @@
-// The item rows of the New Order form: ONE order and ONE PO number can hold many rows, each with an item, a quantity (Nos.) and a value (the total for the row).
+// The item rows of the New Order form: ONE order and ONE PO number can hold many rows, each with an item, a quantity (Nos.), a unit rate and a GST %.
+// The base value (quantity x unit rate), GST amount and net amount are calculated from those (see lineAmounts in @recd/shared).
 // Row 1 becomes the order's own item and the others its extra line items. Every unit of every row has its own serial number; the other RECD and DG details
 // are entered once per row and apply to all of that row's units.
+
+import { lineAmounts, paiseToRupees, type LineAmounts } from "@recd/shared";
 
 export interface ItemRow {
   key: number;
   quantity: string;
   productId: string;
-  /** Value (Rs) of the whole row, as typed - not a price per unit. */
-  value: string;
+  /** Price of one unit (Rs), as typed. */
+  unitRate: string;
+  /** GST % of this item, as typed. Never pre-filled. */
+  gstPercent: string;
   /** One RECD serial number per unit of the row. */
   serials: string[];
   /** Entered once for the row, saved on each of its units. */
@@ -18,7 +23,7 @@ export interface ItemRow {
   dgMake: string;
 }
 
-export const newItemRow = (key: number): ItemRow => ({ key, quantity: "1", productId: "", value: "", serials: [""], model: "", unitName: "", dgSerial: "", dgModel: "", dgMake: "" });
+export const newItemRow = (key: number): ItemRow => ({ key, quantity: "1", productId: "", unitRate: "", gstPercent: "", serials: [""], model: "", unitName: "", dgSerial: "", dgModel: "", dgMake: "" });
 
 /** A row's quantity as the form uses it: a whole number from 1 to 50 (anything else counts as 1). */
 export const rowQty = (r: Pick<ItemRow, "quantity">) => Math.max(1, Math.min(50, parseInt(r.quantity, 10) || 1));
@@ -28,11 +33,22 @@ export const padTo = (arr: string[], n: number) => Array.from({ length: n }, (_,
 /** Total quantity of the order: the quantities of all rows added together. */
 export const totalQuantity = (rows: Pick<ItemRow, "quantity">[]) => rows.reduce((sum, r) => sum + rowQty(r), 0);
 
-/** A typed value: a non-negative amount with at most two decimals. */
+/** A typed money amount or percentage: non-negative with at most two decimals. */
 const isAmount = (v: string) => /^\d+(\.\d{1,2})?$/.test(v.trim());
+const isPercent = (v: string) => isAmount(v) && Number(v) <= 100;
+const isQuantity = (v: string) => /^\d+$/.test(v.trim()) && Number(v) >= 1 && Number(v) <= 50;
 
-/** Total Base Value: the row values added together (in paise, so decimals stay exact). Rows without a valid value yet count as 0. */
-export const totalBaseValue = (rows: Pick<ItemRow, "value">[]) => rows.reduce((sum, r) => sum + (isAmount(r.value) ? Math.round(Number(r.value) * 100) : 0), 0) / 100;
+/** One row's calculated amounts (in paise); null where an input is missing or invalid. */
+export const rowAmounts = (r: Pick<ItemRow, "quantity" | "unitRate" | "gstPercent">): LineAmounts =>
+  lineAmounts(isQuantity(r.quantity) ? r.quantity : "", r.unitRate, r.gstPercent);
+
+const sum = (rows: Pick<ItemRow, "quantity" | "unitRate" | "gstPercent">[], key: keyof LineAmounts) =>
+  paiseToRupees(rows.reduce((total, r) => total + (rowAmounts(r)[key] ?? BigInt(0)), BigInt(0)));
+
+/** Footer totals: the sums of the rows' base values, GST amounts and net amounts. A figure a row does not have yet counts as 0. */
+export const totalBaseValue = (rows: Parameters<typeof sum>[0]) => sum(rows, "base");
+export const totalGst = (rows: Parameters<typeof sum>[0]) => sum(rows, "gst");
+export const totalNet = (rows: Parameters<typeof sum>[0]) => sum(rows, "net");
 
 /** The first problem with the rows, in words for the user, or null when they can be saved. `firstProductId` is item 1's product (which may be a just-created one). */
 export function itemRowsProblem(rows: ItemRow[], firstProductId: string): string | null {
@@ -41,7 +57,9 @@ export function itemRowsProblem(rows: ItemRow[], firstProductId: string): string
     const label = `Item ${idx + 1}`;
     const productId = idx === 0 ? firstProductId : r.productId;
     if (!productId) return `${label}: please choose${idx === 0 ? " or create" : ""} a product`;
-    if (!isAmount(r.value)) return `${label}: enter the value (₹) - a number with at most two decimals`;
+    if (!isQuantity(r.quantity)) return `${label}: enter a whole quantity from 1 to 50`;
+    if (!isAmount(r.unitRate)) return `${label}: enter the unit rate (₹) - 0 or more, at most two decimals`;
+    if (!isPercent(r.gstPercent)) return `${label}: enter the GST % - from 0 to 100, at most two decimals (type 0 for no GST)`;
     if (padTo(r.serials, rowQty(r)).some((v) => !v.trim())) return `${label}: enter the RECD serial number for each of the ${rowQty(r)} unit(s)`;
   }
   const upper = rows.flatMap((r) => padTo(r.serials, rowQty(r)).map((v) => v.trim().toUpperCase()));
@@ -52,7 +70,10 @@ export function itemRowsProblem(rows: ItemRow[], firstProductId: string): string
 export interface OrderItemPayload {
   productId: string;
   quantity: number;
+  /** quantity x unitRate; the API works it out again and ignores this figure for a rated row. */
   value: number;
+  unitRate: number;
+  gstPercent: number;
   recdSerials: string[];
   recdUnitDetails: { modelNo?: string; unitName?: string; dgSerialNo?: string; dgModelNo?: string; dgMake?: string }[];
 }
@@ -72,7 +93,9 @@ export function toOrderItems(rows: ItemRow[], firstProductId: string): { first: 
     return {
       productId: idx === 0 ? firstProductId : r.productId,
       quantity: n,
-      value: Number(r.value),
+      value: paiseToRupees(rowAmounts(r).base ?? BigInt(0)),
+      unitRate: Number(r.unitRate),
+      gstPercent: Number(r.gstPercent),
       recdSerials: padTo(r.serials, n).map((v) => v.trim()),
       // The API stores the details on each unit, so the row's one set is sent once per unit.
       recdUnitDetails: Array.from({ length: n }, () => ({ ...details })),

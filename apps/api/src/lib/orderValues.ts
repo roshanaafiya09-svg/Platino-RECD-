@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { lineAmounts, paiseToRupees } from "@recd/shared";
 
 /**
  * Item values of an order. "Order"."itemValue" is the first row's value, "OrderLineItem"."value" each additional row's, and "Order"."value" the
@@ -7,6 +8,12 @@ import { Prisma } from "@prisma/client";
  */
 
 type Amount = Prisma.Decimal | number | null | undefined;
+
+/** The value of one item row: quantity x unit rate when a rate is given (a caller's own figure is then ignored), otherwise the value as sent. */
+export function rowValue(quantity: number, unitRate: number | undefined, value: number | undefined): number | undefined {
+  const { base } = lineAmounts(quantity, unitRate, undefined);
+  return base === null ? value : paiseToRupees(base);
+}
 
 /** The sum of the item values, or null when any of them is missing. */
 export function totalBaseValue(values: Amount[]): Prisma.Decimal | null {

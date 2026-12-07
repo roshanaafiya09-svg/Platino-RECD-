@@ -6,11 +6,11 @@ import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/apiClient";
 import { apiErrorMessage, withoutFieldPrefix } from "@/lib/apiError";
 import { cleanMobile, mobileFieldError } from "@/lib/mobileInput";
-import { canOverrideDuplicatePo } from "@recd/shared";
+import { canOverrideDuplicatePo, paiseToRupees } from "@recd/shared";
 import { useAuth } from "@/components/AuthContext";
 import { DataTable } from "@/components/DataTable";
 import { formatOptionalRupees } from "@/lib/format";
-import { itemRowsProblem, newItemRow, padTo, rowQty, toOrderItems, totalBaseValue, totalQuantity, type ItemRow } from "@/lib/orderItems";
+import { itemRowsProblem, newItemRow, padTo, rowAmounts, rowQty, toOrderItems, totalBaseValue, totalGst, totalNet, totalQuantity, type ItemRow } from "@/lib/orderItems";
 
 interface OrderRow {
   id: string;
@@ -37,8 +37,10 @@ interface Customer {
   contacts: { id: string; name: string; phone: string | null }[];
 }
 
-/** The New Order footer total as rupees with exactly two decimals ("₹1,15,000.50", "₹45,000.00"). Display only: the sum itself comes from totalBaseValue, unchanged. */
+/** New Order amounts as rupees with exactly two decimals ("₹1,15,000.50", "₹45,000.00"). Display only. */
 const formatTotalAmount = (total: number) => `₹${total.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const formatPaise = (paise: bigint | null) => (paise === null ? "—" : formatTotalAmount(paiseToRupees(paise)));
 
 interface Product {
   id: string;
@@ -195,6 +197,8 @@ function OrdersPageInner() {
           quantity: first.quantity,
           // Each row's own value; the API adds them up into the order's Total Base Value.
           itemValue: first.value,
+          unitRate: first.unitRate,
+          gstPercent: first.gstPercent,
           poNumber: form.poNumber.trim(),
           poDate: form.poDate ? new Date(form.poDate).toISOString() : undefined,
           allowDuplicatePo: (canOverridePo && form.allowDuplicatePo) || undefined,
@@ -356,7 +360,7 @@ function OrdersPageInner() {
 
       {open && (
         <div className="modal-backdrop" onClick={() => setOpen(false)}>
-          <div className="modal-panel" style={{ maxWidth: "56rem" }} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-panel" style={{ maxWidth: "72rem" }} onClick={(e) => e.stopPropagation()}>
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-lg font-semibold">{addSiteForCustomer ? `New site for ${addSiteForCustomer.name}` : "New order"}</h3>
               <button onClick={() => setOpen(false)} className="text-gray-400 hover:text-gray-600">✕</button>
@@ -409,23 +413,26 @@ function OrdersPageInner() {
                 <div className="overflow-hidden rounded-lg border border-gray-200">
                   {/* Wide table scrolls sideways inside the card on narrow screens instead of breaking the page layout. */}
                   <div className="overflow-x-auto">
-                    <div className="min-w-[824px]">
-                      <div className="grid grid-cols-[2rem_5.5rem_minmax(11rem,1fr)_4rem_5rem_6.5rem_6rem_5rem_2rem] items-center gap-1.5 bg-gray-50 px-3 py-2 text-xs font-medium text-gray-500">
+                    <div className="min-w-[1070px]">
+                      <div className="grid grid-cols-[2rem_5.5rem_minmax(11rem,1fr)_4rem_6.5rem_7rem_5.5rem_4.5rem_6.5rem_7rem_2rem] items-center gap-1.5 bg-gray-50 px-3 py-2 text-xs font-medium text-gray-500">
                         <span>S.No</span>
                         <span>Item Code</span>
                         <span>Item Name</span>
                         <span className="text-right">Qty</span>
                         <span className="text-right">Unit Rate</span>
-                        <span className="text-right">Amount</span>
+                        <span className="text-right">Amount (Base Value)</span>
                         <span>HSN/SAC</span>
-                        <span className="text-right">Net Amount</span>
+                        <span className="text-right">GST %</span>
+                        <span className="text-right">GST Amount</span>
+                        <span className="text-right">Total Net Amount</span>
                         <span className="text-center">Action</span>
                       </div>
                       {items.map((r, idx) => {
                         const picked = products.find((pr) => pr.id === r.productId);
                         const hsn = picked?.hsnSacNo ? [picked.hsnSacType, picked.hsnSacNo].filter(Boolean).join(" ") : "";
+                        const amounts = rowAmounts(r);
                         return (
-                          <div key={r.key} className="grid grid-cols-[2rem_5.5rem_minmax(11rem,1fr)_4rem_5rem_6.5rem_6rem_5rem_2rem] items-start gap-1.5 border-t border-gray-200 px-3 py-2" data-testid={`order-item-row-${idx}`}>
+                          <div key={r.key} className="grid grid-cols-[2rem_5.5rem_minmax(11rem,1fr)_4rem_6.5rem_7rem_5.5rem_4.5rem_6.5rem_7rem_2rem] items-start gap-1.5 border-t border-gray-200 px-3 py-2" data-testid={`order-item-row-${idx}`}>
                             <span className="pt-2.5 text-xs text-gray-500">{idx + 1}</span>
                             <span className="pt-2.5 truncate font-mono text-xs font-semibold text-[var(--theme-accent)]" title={picked?.itemCode ?? undefined} data-testid={`order-item-code-${idx}`}>
                               {idx === 0 && newProduct ? "—" : picked?.itemCode || "—"}
@@ -447,11 +454,12 @@ function OrdersPageInner() {
                               )}
                             </div>
                             <input type="number" required min={1} max={50} aria-label={`Item ${idx + 1} quantity (Nos.)`} className="field w-full text-right" value={r.quantity} onChange={(e) => updateItem(r.key, { quantity: e.target.value })} data-testid={`order-item-qty-${idx}`} />
-                            {/* No unit rate or net amount is stored for an item, so they show "—" rather than an invented figure. */}
-                            <span className="pt-2.5 text-right text-xs text-gray-400" data-testid={`order-item-unit-rate-${idx}`}>—</span>
-                            <input type="number" required min={0} step="0.01" aria-label={`Item ${idx + 1} value (₹)`} className="field w-full text-right" value={r.value} onChange={(e) => updateItem(r.key, { value: e.target.value })} data-testid={`order-item-value-${idx}`} />
+                            <input type="number" required min={0} step="0.01" aria-label={`Item ${idx + 1} unit rate (₹)`} className="field w-full text-right" value={r.unitRate} onChange={(e) => updateItem(r.key, { unitRate: e.target.value })} data-testid={`order-item-unit-rate-${idx}`} />
+                            <span className="pt-2.5 text-right text-xs font-medium text-gray-700" data-testid={`order-item-value-${idx}`}>{formatPaise(amounts.base)}</span>
                             <span className="pt-2.5 truncate text-xs text-gray-600" title={hsn || undefined} data-testid={`order-item-hsn-${idx}`}>{idx === 0 && newProduct ? "—" : hsn || "—"}</span>
-                            <span className="pt-2.5 text-right text-xs text-gray-400" data-testid={`order-item-net-amount-${idx}`}>—</span>
+                            <input type="number" required min={0} max={100} step="0.01" aria-label={`Item ${idx + 1} GST %`} className="field w-full text-right" value={r.gstPercent} onChange={(e) => updateItem(r.key, { gstPercent: e.target.value })} data-testid={`order-item-gst-percent-${idx}`} />
+                            <span className="pt-2.5 text-right text-xs text-gray-700" data-testid={`order-item-gst-amount-${idx}`}>{formatPaise(amounts.gst)}</span>
+                            <span className="pt-2.5 text-right text-xs font-semibold text-gray-800" data-testid={`order-item-net-amount-${idx}`}>{formatPaise(amounts.net)}</span>
                             <div className="flex justify-center pt-1.5">
                               {items.length > 1 && (
                                 <button type="button" onClick={() => removeItem(r.key)} aria-label={`Remove item ${idx + 1}`} title="Remove this item" className="rounded-md px-2 py-1 text-sm text-red-600 hover:bg-red-50" data-testid={`order-item-remove-${idx}`}>
@@ -468,6 +476,8 @@ function OrdersPageInner() {
                     <button type="button" onClick={addItem} className="text-xs font-semibold text-[var(--theme-accent)]" data-testid="order-add-item">+ Add Item</button>
                     <p className="text-sm font-semibold text-gray-800" data-testid="order-total-quantity">Total Qty: {totalQty}</p>
                     <p className="text-sm font-semibold text-gray-800" data-testid="order-total-base-value">Total Amount: {formatTotalAmount(totalBaseValue(items))}</p>
+                    <p className="text-sm font-semibold text-gray-800" data-testid="order-total-gst">Total GST: {formatTotalAmount(totalGst(items))}</p>
+                    <p className="text-sm font-semibold text-gray-800" data-testid="order-total-net">Total Net Amount: {formatTotalAmount(totalNet(items))}</p>
                   </div>
                 </div>
               </div>

@@ -189,7 +189,8 @@ export default function SiteDetailPage() {
   // Add another unit (either onto this order, or as a fully separate order)
   const [unitProductId, setUnitProductId] = useState("");
   const [unitQuantity, setUnitQuantity] = useState("1");
-  const [unitValue, setUnitValue] = useState("");
+  const [unitRate, setUnitRate] = useState("");
+  const [unitGst, setUnitGst] = useState("");
   const [unitMode, setUnitMode] = useState<"same_order" | "separate_order">("same_order");
   // A separate (cloned) order is checked against the duplicate-PO rule like any new order: blank = the source order's PO.
   const [clonePo, setClonePo] = useState("");
@@ -486,12 +487,14 @@ export default function SiteDetailPage() {
       if (unitSerialInputs.some((v) => !v.trim())) throw new Error(`Enter the RECD serial number for each of the ${quantity} unit(s)`);
       const recdSerials = unitSerialInputs.map((v) => v.trim());
       if (unitMode === "same_order") {
-        if (!/^\d+(\.\d{1,2})?$/.test(unitValue.trim())) throw new Error("Enter the value (₹) of the item - a number with at most two decimals");
+        if (!/^\d+(\.\d{1,2})?$/.test(unitRate.trim())) throw new Error("Enter the unit rate (₹) - 0 or more, at most two decimals");
+        if (!/^\d+(\.\d{1,2})?$/.test(unitGst.trim()) || Number(unitGst) > 100) throw new Error("Enter the GST % - from 0 to 100 (type 0 for no GST)");
         await api(`/orders/${site.order.id}/line-items`, {
           method: "POST",
-          body: JSON.stringify({ productId: unitProductId, quantity, recdSerials, value: Number(unitValue) }),
+          body: JSON.stringify({ productId: unitProductId, quantity, recdSerials, unitRate: Number(unitRate), gstPercent: Number(unitGst) }),
         });
-        setUnitValue("");
+        setUnitRate("");
+        setUnitGst("");
         setUnitProductId("");
         setUnitQuantity("1");
         setUnitSerials([""]);
@@ -858,18 +861,33 @@ export default function SiteDetailPage() {
                 onChange={(e) => setUnitQuantity(e.target.value)}
               />
               {unitMode === "same_order" && (
-                <input
-                  type="number"
-                  required
-                  min={0}
-                  step="0.01"
-                  aria-label="Item value (₹)"
-                  placeholder="Value (₹) for the whole item"
-                  className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
-                  value={unitValue}
-                  onChange={(e) => setUnitValue(e.target.value)}
-                  data-testid="site-unit-value"
-                />
+                <>
+                  <input
+                    type="number"
+                    required
+                    min={0}
+                    step="0.01"
+                    aria-label="Unit rate (₹)"
+                    placeholder="Unit rate (₹)"
+                    className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                    value={unitRate}
+                    onChange={(e) => setUnitRate(e.target.value)}
+                    data-testid="site-unit-rate"
+                  />
+                  <input
+                    type="number"
+                    required
+                    min={0}
+                    max={100}
+                    step="0.01"
+                    aria-label="GST %"
+                    placeholder="GST %"
+                    className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                    value={unitGst}
+                    onChange={(e) => setUnitGst(e.target.value)}
+                    data-testid="site-unit-gst-percent"
+                  />
+                </>
               )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

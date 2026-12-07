@@ -58,7 +58,8 @@ async function loadDetail(docType: DocType, id: string, auth: AgentAuthContext) 
       if (auth.customerId && order && order.customerId !== auth.customerId) return forbidden("orders");
       // The per-item price breakdown is staff-only.
       if (auth.customerId && order) {
-        return { ...order, itemValue: undefined, lineItems: order.lineItems?.map((li) => ({ ...li, value: undefined })) };
+        const hidden = { value: undefined, unitRate: undefined, gstPercent: undefined };
+        return { ...order, itemValue: undefined, unitRate: undefined, gstPercent: undefined, lineItems: order.lineItems?.map((li) => ({ ...li, ...hidden })) };
       }
       return order;
     }

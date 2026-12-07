@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createOrderSchema } from "@recd/shared";
-import { itemRowsProblem, newItemRow, padTo, rowQty, toOrderItems, totalBaseValue, totalQuantity, type ItemRow } from "../src/lib/orderItems";
+import { itemRowsProblem, newItemRow, padTo, rowQty, toOrderItems, totalBaseValue, totalGst, totalNet, totalQuantity, rowAmounts, type ItemRow } from "../src/lib/orderItems";
 
 const root = resolve(__dirname, "../../..");
 const read = (p: string) => readFileSync(resolve(root, p), "utf8").replace(/\r\n/g, "\n");
@@ -14,7 +14,7 @@ const page = read("apps/admin-web/src/app/orders/page.tsx");
 const detail = read("apps/admin-web/src/app/orders/[id]/page.tsx");
 
 const row = (key: number, quantity: string, productId: string, serials: string[], over: Partial<ItemRow> = {}): ItemRow => ({
-  ...newItemRow(key), value: "100", quantity, productId, serials, ...over,
+  ...newItemRow(key), unitRate: "100", gstPercent: "18", quantity, productId, serials, ...over,
 });
 // Three items with quantities 2, 1 and 3
 const example = () => [row(1, "2", "p1", ["A-1", "A-2"]), row(2, "1", "p2", ["B-1"]), row(3, "3", "p3", ["C-1", "C-2", "C-3"])];
@@ -91,7 +91,7 @@ test("New Order form: every row has product and quantity; PO number, value, date
   assert.ok(rowJsx.includes("required min={1} max={50}"), "quantity is a whole number");
   assert.ok(rowJsx.includes("<select required"), "the item is chosen per row");
   assert.match(page, /data-testid="order-po-number"/);
-  assert.match(page, />Amount</);
+  assert.match(page, />Amount \(Base Value\)</);
   assert.match(page, />Order date</);
   assert.match(page, />Planned exhaust hookup</);
   assert.ok(page.includes("allowDuplicatePo: (canOverridePo && form.allowDuplicatePo) || undefined"), "the duplicate-PO rule is untouched");
@@ -129,41 +129,54 @@ test("an item's one set of details is saved on each of its units; items stay ind
   assert.deepEqual(rest[0].recdSerials, ["B-1", "B-2", "B-3"]);
 });
 
-test("New Order form: nine columns S.No, Item Code, Item Name, Qty, Unit Rate, Amount, HSN/SAC, Net Amount, Action; EVERY row has its own Amount box", () => {
+test("New Order form: eleven columns in the approved order; Qty, Unit Rate and GST % are inputs, the rest is calculated", () => {
   const table = page.slice(page.indexOf('data-testid="order-items"'), page.indexOf('data-testid="order-add-item"'));
-  const heads = ["S.No", "Item Code", "Item Name", "Qty", "Unit Rate", "Amount", "HSN/SAC", "Net Amount", "Action"].map((h) => table.indexOf(`>${h}</span>`));
+  const heads = ["S.No", "Item Code", "Item Name", "Qty", "Unit Rate", "Amount (Base Value)", "HSN/SAC", "GST %", "GST Amount", "Total Net Amount", "Action"].map((h) => table.indexOf(`>${h}</span>`));
   assert.ok(heads.every((i) => i > 0), `all headers: ${heads}`);
   assert.deepEqual([...heads].sort((a, b) => a - b), heads);
-  assert.equal(/Disc Per|GST|tax/i.test(table), false, "no invented discount or tax column");
-  assert.match(table, /data-testid=\{`order-item-unit-rate-\$\{idx\}`\}>—<\/span>/, "Unit Rate shows a dash: no stored value");
-  assert.match(table, /data-testid=\{`order-item-net-amount-\$\{idx\}`\}>—<\/span>/, "Net Amount shows a dash: no stored value");
-  const cells = ["order-item-code-", "order-item-product-", "order-item-qty-", "order-item-unit-rate-", "order-item-value-", "order-item-hsn-", "order-item-net-amount-", "order-item-remove-"].map((c) => table.indexOf(c));
+  const cells = ["order-item-code-", "order-item-product-", "order-item-qty-", "order-item-unit-rate-", "order-item-value-", "order-item-hsn-", "order-item-gst-percent-", "order-item-gst-amount-", "order-item-net-amount-", "order-item-remove-"].map((c) => table.indexOf(c));
   assert.deepEqual([...cells].sort((a, b) => a - b), cells, "row cells in the same order as the headers");
-  assert.match(table, /value=\{r\.value\} onChange=\{\(e\) => updateItem\(r\.key, \{ value: e\.target\.value \}\)\}/);
-  assert.equal(/Whole order|form\.value/.test(page), false, "no order-wide value box");
-  assert.match(page, /itemValue: first\.value,/);
-  assert.match(page, /Total Amount: \{formatTotalAmount\(totalBaseValue\(items\)\)\}/);
-  assert.ok(page.includes("minimumFractionDigits: 2, maximumFractionDigits: 2"), "the footer total always shows two decimals");
+  for (const field of ["quantity", "unitRate", "gstPercent"]) assert.ok(table.includes(`value={r.${field}} onChange={(e) => updateItem(r.key, { ${field}: e.target.value })}`), field);
+  assert.equal(/Whole order|form\.value|r\.value\b/.test(page), false, "no hand-typed amount box");
+  assert.match(page, /unitRate: first\.unitRate,\s*gstPercent: first\.gstPercent,/);
+  for (const t of ["Total Amount: {formatTotalAmount(totalBaseValue(items))}", "Total GST: {formatTotalAmount(totalGst(items))}", "Total Net Amount: {formatTotalAmount(totalNet(items))}"]) assert.ok(page.includes(t), t);
+  assert.ok(page.includes("minimumFractionDigits: 2, maximumFractionDigits: 2"));
   assert.ok(page.includes("title={picked ? `${picked.name} (${picked.model})` : undefined}"), "the full product name is the hover title of the item select");
-  assert.equal(/Total Base Value:/.test(page), false, "the New Order footer says Total Amount");
-  assert.equal(/Net Value/i.test(page + detail), false, "net value is not shown until its rule is confirmed");
+  assert.equal(newItemRow(1).gstPercent, "", "GST % is never pre-filled");
+  assert.equal(newItemRow(1).unitRate, "");
 });
 
-test("Total Base Value adds the row values (not multiplied by quantity), exactly, and follows adding / removing rows", () => {
-  const rows = [row(1, "2", "p1", ["A-1", "A-2"], { value: "50000" }), row(2, "1", "p2", ["B-1"], { value: "30000" }), row(3, "3", "p3", ["C-1", "C-2", "C-3"], { value: "20000" })];
-  assert.equal(totalBaseValue(rows), 100000);
-  assert.equal(totalBaseValue(rows.slice(0, 2)), 80000);
-  assert.equal(totalBaseValue([...rows, newItemRow(4)]), 100000, "a new empty row adds nothing yet");
-  assert.equal(totalBaseValue([{ value: "0.1" }, { value: "0.2" }]), 0.3);
+test("row amounts and footer totals: base = qty x rate, GST rounded half-up per row, net = base + GST", () => {
+  const rows = [
+    row(1, "2", "p1", ["A-1", "A-2"], { unitRate: "35000", gstPercent: "18" }),
+    row(2, "3", "p2", ["B-1", "B-2", "B-3"], { unitRate: "33.33", gstPercent: "5" }),
+    row(3, "1", "p3", ["C-1"], { unitRate: "30000.75", gstPercent: "12" }),
+  ];
+  assert.deepEqual(rows.map((r) => rowAmounts(r)), [
+    { base: 7000000n, gst: 1260000n, net: 8260000n },
+    { base: 9999n, gst: 500n, net: 10499n },
+    { base: 3000075n, gst: 360009n, net: 3360084n },
+  ]);
+  assert.deepEqual([totalQuantity(rows), totalBaseValue(rows), totalGst(rows), totalNet(rows)], [6, 100100.74, 16205.09, 116305.83]);
+  assert.deepEqual([totalBaseValue(rows.slice(1)), totalNet(rows.slice(1))], [30100.74, 33705.83], "removing a row updates the totals");
+  const half = [row(1, "1", "p1", ["A-1"], { unitRate: "0.25", gstPercent: "18" }), row(2, "1", "p2", ["B-1"], { unitRate: "0.25", gstPercent: "18" })];
+  assert.equal(totalGst(half), 0.1, "each row is rounded (0.045 -> 0.05) before adding");
+  assert.deepEqual(rowAmounts(row(1, "2", "p1", [], { gstPercent: "" })), { base: 20000n, gst: null, net: null }, "no GST % means no GST amount, not a default one");
+  assert.equal(rowAmounts(row(1, "-2", "p1", [])).base, null);
 });
 
-test("each row's value is required, sent with its own row, and accepted by the API schema", () => {
-  for (const bad of ["", "-1", "abc", "1.234"]) assert.match(itemRowsProblem([row(1, "1", "p1", ["AAA-1"], { value: bad })], "p1") ?? "", /^Item 1: enter the value/, bad);
-  assert.equal(itemRowsProblem([row(1, "1", "p1", ["AAA-1"], { value: "0" })], "p1"), null);
-  const { first, rest } = toOrderItems([row(1, "2", "p1", ["AAA-1", "AAA-2"], { value: "50000.50" }), row(2, "1", "p2", ["BBB-1"], { value: "30000" })], "p1");
-  assert.deepEqual([first.value, rest[0].value], [50000.5, 30000]);
+test("unit rate and GST % are required and validated, and the payload is accepted by the API schema", () => {
+  const problem = (over: Partial<ItemRow>) => itemRowsProblem([row(1, "1", "p1", ["AAA-1"], over)], "p1") ?? "";
+  for (const bad of ["", "-1", "abc", "1.234"]) assert.match(problem({ unitRate: bad }), /^Item 1: enter the unit rate/, bad);
+  for (const bad of ["", "-1", "100.01", "5.555"]) assert.match(problem({ gstPercent: bad }), /^Item 1: enter the GST %/, bad);
+  for (const bad of ["", "-1", "0", "1.5", "51"]) assert.match(problem({ quantity: bad }), /^Item 1: enter a whole quantity/, bad);
+  assert.equal(problem({ unitRate: "0", gstPercent: "0" }), "");
+  assert.equal(problem({ gstPercent: "100" }), "");
+  const { first, rest } = toOrderItems([row(1, "2", "p1", ["AAA-1", "AAA-2"], { unitRate: "25000.25" }), row(2, "1", "p2", ["BBB-1"], { gstPercent: "5" })], "p1");
+  assert.deepEqual([first.value, first.unitRate, first.gstPercent, rest[0].gstPercent], [50000.5, 25000.25, 18, 5]);
   const { value, ...firstRest } = first;
-  assert.equal(createOrderSchema.safeParse({ customerId: "c1", ...firstRest, itemValue: value, poNumber: "PO-1", extraItems: rest }).success, true);
+  const parsed = createOrderSchema.safeParse({ customerId: "c1", ...firstRest, itemValue: value, poNumber: "PO-1", extraItems: rest });
+  assert.equal(parsed.success, true, parsed.success ? "" : JSON.stringify(parsed.error.issues));
 });
 
 test("capacity is gone: no capacityKva key in what is sent (a NaN would reach the API as null and be refused), and the API schema accepts it", () => {
@@ -178,7 +191,8 @@ test("capacity is gone: no capacityKva key in what is sent (a NaN would reach th
 test("order detail page: every item row (quantity, item) and the total quantity", () => {
   assert.match(detail, /data-testid="order-detail-items"/);
   for (const h of ["Quantity (Nos.)", "Item / Product details"]) assert.ok(detail.includes(h), h);
-  assert.match(detail, /\{ id: "primary", quantity: order\.quantity, value: order\.itemValue, product: order\.product \},\s*\.\.\.order\.lineItems,/, "the order's own item first, then its other rows");
+  assert.match(detail, /\{ id: "primary", quantity: order\.quantity, value: order\.itemValue, unitRate: order\.unitRate, gstPercent: order\.gstPercent, product: order\.product \},\s*\.\.\.order\.lineItems,/, "the order's own item first, then its other rows");
+  for (const id of ["order-detail-item-unit-rate-", "order-detail-item-gst-percent-", "order-detail-item-gst-amount-", "order-detail-item-net-amount-", "order-detail-total-gst", "order-detail-total-net"]) assert.ok(detail.includes(id), id);
   assert.match(detail, /order\.quantity \+ order\.lineItems\.reduce\(\(sum, li\) => sum \+ li\.quantity, 0\)/);
   assert.match(detail, /data-testid="order-detail-total-quantity"/);
   assert.match(detail, /<span className="label">Total Amount<\/span>\s*<span className="value font-semibold" data-testid="order-detail-total-base-value">/, "the details page labels the order total Total Amount");

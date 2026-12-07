@@ -12,3 +12,4 @@ export * from "./ticketPolicy";
 export * from "./otpEligibility";
 export * from "./passwordChange";
 export * from "./contactDisplay";
+export * from "./lineAmounts";

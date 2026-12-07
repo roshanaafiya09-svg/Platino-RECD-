@@ -8,6 +8,10 @@ import { mobileOrNone } from "@/lib/contactDisplay";
 import { useAuth } from "@/components/AuthContext";
 import { apiErrorMessage } from "@/lib/apiError";
 import { formatOptionalDate, formatOptionalRupees } from "@/lib/format";
+import { gstOnPaise, paiseToRupees, toHundredths } from "@recd/shared";
+
+/** Calculated amounts (paise) with exactly two decimals; "—" when the order does not record what they need. */
+const formatPaise = (paise: bigint | null) => (paise === null ? "—" : `₹${paiseToRupees(paise).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 
 interface OtherSite {
   id: string;
@@ -46,7 +50,10 @@ interface OrderDetail {
   product: { name: string; model: string; ratingSpec: string | null; capacityKva: string | null };
   /** Value of the order's own (first) item row; null on orders made before item values. `value` is the Total Base Value. */
   itemValue: string | null;
-  lineItems: Array<{ id: string; quantity: number; value: string | null; product: { name: string; model: string } }>;
+  /** Price per unit and GST % of the first item row; null on orders made before they were recorded. */
+  unitRate: string | null;
+  gstPercent: string | null;
+  lineItems: Array<{ id: string; quantity: number; value: string | null; unitRate: string | null; gstPercent: string | null; product: { name: string; model: string } }>;
   salesEngineer: { name: string } | null;
   site: {
     id: string;
@@ -123,6 +130,20 @@ export default function OrderDetailPage() {
   if (error && !order) return <p className="text-sm text-red-600">{error}</p>;
   if (!order) return <p className="text-sm text-gray-500">Loading...</p>;
 
+  // GST and net amounts are not stored: they are worked out from each row's recorded value and GST % with the same rounding as the New Order form.
+  const itemRows = [
+    { id: "primary", quantity: order.quantity, value: order.itemValue, unitRate: order.unitRate, gstPercent: order.gstPercent, product: order.product },
+    ...order.lineItems,
+  ].map((row) => {
+    const base = toHundredths(row.value);
+    const gst = base === null ? null : gstOnPaise(base, row.gstPercent);
+    return { ...row, gst, net: base === null || gst === null ? null : base + gst };
+  });
+  // A total is shown only when every row has the figure, so it can never be a partial sum.
+  const sumOrNull = (values: (bigint | null)[]) => values.reduce<bigint | null>((total, v) => (total === null || v === null ? null : total + v), BigInt(0));
+  const totalGstPaise = sumOrNull(itemRows.map((r) => r.gst));
+  const totalNetPaise = sumOrNull(itemRows.map((r) => r.net));
+
   const contact = order.customer.contacts[0];
   const siteMap = order.site ? mapsUrl(order.site.address, order.site.gpsLat, order.site.gpsLng) : null;
 
@@ -166,7 +187,7 @@ export default function OrderDetailPage() {
           )}
         </section>
 
-        <section className="card p-5 space-y-2">
+        <section className="card p-5 space-y-2 sm:col-span-2">
           <h2 className="text-sm font-semibold">Product</h2>
           <p className="text-sm text-gray-700">{order.product.name} ({order.product.model})</p>
           {order.product.ratingSpec && <p className="text-xs text-gray-500">{order.product.ratingSpec}</p>}
@@ -180,19 +201,24 @@ export default function OrderDetailPage() {
                     <th className="py-1 pr-3 font-medium">#</th>
                     <th className="py-1 pr-3 font-medium">Quantity (Nos.)</th>
                     <th className="py-1 pr-3 font-medium">Item / Product details</th>
-                    <th className="py-1 text-right font-medium">Value (₹)</th>
+                    <th className="py-1 pr-3 text-right font-medium">Unit Rate</th>
+                    <th className="py-1 pr-3 text-right font-medium">Amount (Base Value)</th>
+                    <th className="py-1 pr-3 text-right font-medium">GST %</th>
+                    <th className="py-1 pr-3 text-right font-medium">GST Amount</th>
+                    <th className="py-1 text-right font-medium">Total Net Amount</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {[
-                    { id: "primary", quantity: order.quantity, value: order.itemValue, product: order.product },
-                    ...order.lineItems,
-                  ].map((row, i) => (
+                  {itemRows.map((row, i) => (
                     <tr key={row.id} className="border-t border-gray-100 text-gray-700" data-testid={`order-detail-item-${i}`}>
                       <td className="py-1.5 pr-3 text-gray-400">{i + 1}</td>
                       <td className="py-1.5 pr-3">{row.quantity}</td>
                       <td className="py-1.5 pr-3">{row.product.name} ({row.product.model})</td>
-                      <td className="py-1.5 text-right whitespace-nowrap" data-testid={`order-detail-item-value-${i}`}>{formatOptionalRupees(row.value)}</td>
+                      <td className="py-1.5 pr-3 text-right whitespace-nowrap" data-testid={`order-detail-item-unit-rate-${i}`}>{formatPaise(toHundredths(row.unitRate))}</td>
+                      <td className="py-1.5 pr-3 text-right whitespace-nowrap" data-testid={`order-detail-item-value-${i}`}>{formatPaise(toHundredths(row.value))}</td>
+                      <td className="py-1.5 pr-3 text-right whitespace-nowrap" data-testid={`order-detail-item-gst-percent-${i}`}>{row.gstPercent === null ? "—" : `${Number(row.gstPercent)}%`}</td>
+                      <td className="py-1.5 pr-3 text-right whitespace-nowrap" data-testid={`order-detail-item-gst-amount-${i}`}>{formatPaise(row.gst)}</td>
+                      <td className="py-1.5 text-right whitespace-nowrap" data-testid={`order-detail-item-net-amount-${i}`}>{formatPaise(row.net)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -206,6 +232,14 @@ export default function OrderDetailPage() {
           <div className="data-card-row">
             <span className="label">Total Amount</span>
             <span className="value font-semibold" data-testid="order-detail-total-base-value">{formatOptionalRupees(order.value)}</span>
+          </div>
+          <div className="data-card-row">
+            <span className="label">Total GST</span>
+            <span className="value font-semibold" data-testid="order-detail-total-gst">{formatPaise(totalGstPaise)}</span>
+          </div>
+          <div className="data-card-row">
+            <span className="label">Total Net Amount</span>
+            <span className="value font-semibold" data-testid="order-detail-total-net">{formatPaise(totalNetPaise)}</span>
           </div>
           {(order.itemValue === null || order.lineItems.some((li) => li.value === null)) && (
             <p className="text-xs text-gray-500">Not every item has a recorded value, so this is the value recorded on the order, not a sum of the items.</p>

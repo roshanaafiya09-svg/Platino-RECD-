@@ -2,6 +2,7 @@ import { amcDurationFields, eitherEndOrDuration, EITHER_END_OR_DURATION_MESSAGE 
 import { emailField } from "./userPolicy";
 import { complaintStatusSchema } from "./ticketPolicy";
 import { z } from "zod";
+import { lineAmounts, paiseToRupees } from "./lineAmounts";
 import { HSN_SAC_TYPE, PRODUCT_UNIT } from "./constants";
 
 export const loginSchema = z.object({
@@ -121,6 +122,31 @@ const itemValueAmount = z
   .max(MAX_ORDER_VALUE, "Value is too large")
   .refine((v) => /^\d+(\.\d{1,2})?$/.test(String(v)), "Value can have at most two decimals");
 
+/** Price of ONE unit (Rs), typed per item. */
+const unitRateAmount = z
+  .number()
+  .nonnegative("Unit rate cannot be negative")
+  .max(MAX_ORDER_VALUE, "Unit rate is too large")
+  .refine((v) => /^\d+(\.\d{1,2})?$/.test(String(v)), "Unit rate can have at most two decimals");
+
+/** GST % of one item, always typed by the user - never defaulted or derived from the HSN/SAC code. */
+const gstPercentValue = z
+  .number()
+  .min(0, "GST % cannot be negative")
+  .max(100, "GST % cannot be more than 100")
+  .refine((v) => /^\d+(\.\d{1,2})?$/.test(String(v)), "GST % can have at most two decimals");
+
+/** Unit rate and GST % travel together, and Qty x Unit Rate must fit the money columns. */
+function checkRatePair(v: { quantity: number; unitRate?: number; gstPercent?: number }, ctx: z.RefinementCtx) {
+  if ((v.unitRate === undefined) !== (v.gstPercent === undefined)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["gstPercent"], message: "Enter both the unit rate and the GST %" });
+  }
+  const { base } = lineAmounts(v.quantity, v.unitRate, v.gstPercent);
+  if (base !== null && paiseToRupees(base) > MAX_ORDER_VALUE) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["unitRate"], message: "Quantity x unit rate is too large" });
+  }
+}
+
 /** One additional item row of a new order (the first item is the order's own productId / quantity / recdSerials). */
 export const newOrderItemSchema = z.object({
   productId: z.string().min(1),
@@ -128,10 +154,14 @@ export const newOrderItemSchema = z.object({
   capacityKva: itemCapacityKva,
   /** Total value of this row. */
   value: itemValueAmount.optional(),
+  /** Price per unit and GST %. When given, the server sets `value` to quantity x unitRate. */
+  unitRate: unitRateAmount.optional(),
+  gstPercent: gstPercentValue.optional(),
   /** One serial per unit of this row. */
   recdSerials: z.array(recdSerialSchema),
   recdUnitDetails: z.array(recdUnitDetailSchema).optional(),
 }).superRefine((v, ctx) => {
+  checkRatePair(v, ctx);
   if (v.recdSerials.length !== v.quantity) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["recdSerials"], message: `Enter ${v.quantity} RECD serial number(s) - one per unit` });
   }
@@ -150,6 +180,9 @@ export const createOrderSchema = z.object({
   value: z.number().nonnegative().optional(),
   /** Total value of the FIRST item row. When given, every extra row needs its own value too and the server sets `value` to their sum. */
   itemValue: itemValueAmount.optional(),
+  /** Price per unit and GST % of the FIRST item row. When given, every extra row needs its own pair and the server works out the values. */
+  unitRate: unitRateAmount.optional(),
+  gstPercent: gstPercentValue.optional(),
   orderDate: z.string().datetime().optional(),
   promisedDeliveryDate: z.string().datetime().optional(),
   plannedExhaustHookupType: z.string().optional(),
@@ -180,8 +213,18 @@ export const createOrderSchema = z.object({
   if (v.recdUnitDetails && v.recdUnitDetails.length !== v.quantity) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["recdUnitDetails"], message: `Give the RECD details for all ${v.quantity} unit(s), or none` });
   }
-  // Item values are all-or-none, so the order's total can never be a partial sum.
-  const rowValues = [v.itemValue, ...(v.extraItems ?? []).map((i) => i.value)];
+  checkRatePair(v, ctx);
+  // Rates are all-or-none across the rows of one order.
+  const rated = [v.unitRate, ...(v.extraItems ?? []).map((i) => i.unitRate)].map((x) => x !== undefined);
+  if (rated.some(Boolean) && !rated.every(Boolean)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["unitRate"], message: "Enter the unit rate and GST % of every item" });
+  }
+  // Item values are all-or-none, so the order's total can never be a partial sum. A rated row's value is quantity x unit rate.
+  const effective = (quantity: number, unitRate: number | undefined, value: number | undefined) => {
+    const { base } = lineAmounts(quantity, unitRate, undefined);
+    return base === null ? value : paiseToRupees(base);
+  };
+  const rowValues = [effective(v.quantity, v.unitRate, v.itemValue), ...(v.extraItems ?? []).map((i) => effective(i.quantity, i.unitRate, i.value))];
   if (rowValues.some((x) => x !== undefined)) {
     if (rowValues.some((x) => x === undefined)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["itemValue"], message: "Enter the value of every item" });
@@ -202,9 +245,13 @@ export const addOrderLineItemSchema = z.object({
   quantity: z.number().int().positive(),
   /** Total value of the added row. Required by the API when the order records a value for every item. */
   value: itemValueAmount.optional(),
+  /** Price per unit and GST %. When given, the server sets `value` to quantity x unitRate. */
+  unitRate: unitRateAmount.optional(),
+  gstPercent: gstPercentValue.optional(),
   /** One serial per unit added. */
   recdSerials: z.array(recdSerialSchema),
 }).superRefine((v, ctx) => {
+  checkRatePair(v, ctx);
   if (v.recdSerials.length !== v.quantity) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["recdSerials"], message: `Enter ${v.quantity} RECD serial number(s) - one per unit` });
   }
