@@ -37,10 +37,17 @@ interface Customer {
   contacts: { id: string; name: string; phone: string | null }[];
 }
 
+/** The New Order footer total as rupees with exactly two decimals ("₹1,15,000.50", "₹45,000.00"). Display only: the sum itself comes from totalBaseValue, unchanged. */
+const formatTotalAmount = (total: number) => `₹${total.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 interface Product {
   id: string;
   name: string;
   model: string;
+  /** Catalogue fields (all optional); shown read-only in the Items table. */
+  itemCode?: string | null;
+  hsnSacType?: string | null;
+  hsnSacNo?: string | null;
 }
 
 const EXHAUST_OPTIONS = [
@@ -400,52 +407,67 @@ function OrdersPageInner() {
                   </button>
                 </div>
                 <div className="overflow-hidden rounded-lg border border-gray-200">
-                  <div className="hidden sm:grid grid-cols-[1.5rem_minmax(0,1fr)_6rem_8rem_2rem] gap-2 bg-gray-50 px-3 py-2 text-xs font-medium text-gray-500">
-                    <span>#</span>
-                    <span>Item / Product details</span>
-                    <span>Quantity (Nos.)</span>
-                    <span>Value (₹)</span>
-                    <span />
-                  </div>
-                  {items.map((r, idx) => (
-                    <div key={r.key} className="grid grid-cols-2 sm:grid-cols-[1.5rem_minmax(0,1fr)_6rem_8rem_2rem] items-start gap-2 border-t border-gray-200 px-3 py-2" data-testid={`order-item-row-${idx}`}>
-                      <span className="hidden sm:block pt-2.5 text-xs text-gray-500">{idx + 1}</span>
-                      <div className="col-span-2 sm:col-span-1">
-                        <label className="sm:hidden block text-xs font-medium text-gray-500 mb-1">Item / Product details</label>
-                        {idx === 0 && newProduct ? (
-                          <div className="space-y-2 rounded-lg border border-gray-200 p-3">
-                            <input required placeholder="Product name" className="field w-full" value={form.productName} onChange={(e) => setForm({ ...form, productName: e.target.value })} />
-                            <input required placeholder="Model (unique)" className="field w-full" value={form.productModel} onChange={(e) => setForm({ ...form, productModel: e.target.value })} />
-                            <input placeholder="Rating spec (optional)" className="field w-full" value={form.productRatingSpec} onChange={(e) => setForm({ ...form, productRatingSpec: e.target.value })} />
+                  {/* Wide table scrolls sideways inside the card on narrow screens instead of breaking the page layout. */}
+                  <div className="overflow-x-auto">
+                    <div className="min-w-[824px]">
+                      <div className="grid grid-cols-[2rem_5.5rem_minmax(11rem,1fr)_4rem_5rem_6.5rem_6rem_5rem_2rem] items-center gap-1.5 bg-gray-50 px-3 py-2 text-xs font-medium text-gray-500">
+                        <span>S.No</span>
+                        <span>Item Code</span>
+                        <span>Item Name</span>
+                        <span className="text-right">Qty</span>
+                        <span className="text-right">Unit Rate</span>
+                        <span className="text-right">Amount</span>
+                        <span>HSN/SAC</span>
+                        <span className="text-right">Net Amount</span>
+                        <span className="text-center">Action</span>
+                      </div>
+                      {items.map((r, idx) => {
+                        const picked = products.find((pr) => pr.id === r.productId);
+                        const hsn = picked?.hsnSacNo ? [picked.hsnSacType, picked.hsnSacNo].filter(Boolean).join(" ") : "";
+                        return (
+                          <div key={r.key} className="grid grid-cols-[2rem_5.5rem_minmax(11rem,1fr)_4rem_5rem_6.5rem_6rem_5rem_2rem] items-start gap-1.5 border-t border-gray-200 px-3 py-2" data-testid={`order-item-row-${idx}`}>
+                            <span className="pt-2.5 text-xs text-gray-500">{idx + 1}</span>
+                            <span className="pt-2.5 truncate font-mono text-xs font-semibold text-[var(--theme-accent)]" title={picked?.itemCode ?? undefined} data-testid={`order-item-code-${idx}`}>
+                              {idx === 0 && newProduct ? "—" : picked?.itemCode || "—"}
+                            </span>
+                            <div>
+                              {idx === 0 && newProduct ? (
+                                <div className="space-y-2 rounded-lg border border-gray-200 p-3">
+                                  <input required placeholder="Product name" className="field w-full" value={form.productName} onChange={(e) => setForm({ ...form, productName: e.target.value })} />
+                                  <input required placeholder="Model (unique)" className="field w-full" value={form.productModel} onChange={(e) => setForm({ ...form, productModel: e.target.value })} />
+                                  <input placeholder="Rating spec (optional)" className="field w-full" value={form.productRatingSpec} onChange={(e) => setForm({ ...form, productRatingSpec: e.target.value })} />
+                                </div>
+                              ) : (
+                                <select required aria-label={`Item ${idx + 1} product`} title={picked ? `${picked.name} (${picked.model})` : undefined} className="field w-full" value={r.productId} onChange={(e) => updateItem(r.key, { productId: e.target.value })} data-testid={`order-item-product-${idx}`}>
+                                  <option value="">Select a product</option>
+                                  {products.map((pr) => (
+                                    <option key={pr.id} value={pr.id}>{pr.name} ({pr.model})</option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                            <input type="number" required min={1} max={50} aria-label={`Item ${idx + 1} quantity (Nos.)`} className="field w-full text-right" value={r.quantity} onChange={(e) => updateItem(r.key, { quantity: e.target.value })} data-testid={`order-item-qty-${idx}`} />
+                            {/* No unit rate or net amount is stored for an item, so they show "—" rather than an invented figure. */}
+                            <span className="pt-2.5 text-right text-xs text-gray-400" data-testid={`order-item-unit-rate-${idx}`}>—</span>
+                            <input type="number" required min={0} step="0.01" aria-label={`Item ${idx + 1} value (₹)`} className="field w-full text-right" value={r.value} onChange={(e) => updateItem(r.key, { value: e.target.value })} data-testid={`order-item-value-${idx}`} />
+                            <span className="pt-2.5 truncate text-xs text-gray-600" title={hsn || undefined} data-testid={`order-item-hsn-${idx}`}>{idx === 0 && newProduct ? "—" : hsn || "—"}</span>
+                            <span className="pt-2.5 text-right text-xs text-gray-400" data-testid={`order-item-net-amount-${idx}`}>—</span>
+                            <div className="flex justify-center pt-1.5">
+                              {items.length > 1 && (
+                                <button type="button" onClick={() => removeItem(r.key)} aria-label={`Remove item ${idx + 1}`} title="Remove this item" className="rounded-md px-2 py-1 text-sm text-red-600 hover:bg-red-50" data-testid={`order-item-remove-${idx}`}>
+                                  <svg aria-hidden="true" viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.6L14 6M8.5 9v4M11.5 9v4" /></svg>
+                                </button>
+                              )}
+                            </div>
                           </div>
-                        ) : (
-                          <select required aria-label={`Item ${idx + 1} product`} className="field w-full" value={r.productId} onChange={(e) => updateItem(r.key, { productId: e.target.value })} data-testid={`order-item-product-${idx}`}>
-                            <option value="">Select a product</option>
-                            {products.map((pr) => (
-                              <option key={pr.id} value={pr.id}>{pr.name} ({pr.model})</option>
-                            ))}
-                          </select>
-                        )}
-                      </div>
-                      <div>
-                        <label className="sm:hidden block text-xs font-medium text-gray-500 mb-1">Quantity (Nos.)</label>
-                        <input type="number" required min={1} max={50} aria-label={`Item ${idx + 1} quantity (Nos.)`} className="field w-full" value={r.quantity} onChange={(e) => updateItem(r.key, { quantity: e.target.value })} data-testid={`order-item-qty-${idx}`} />
-                      </div>
-                      <div>
-                        <label className="sm:hidden block text-xs font-medium text-gray-500 mb-1">Value (₹)</label>
-                        <input type="number" required min={0} step="0.01" aria-label={`Item ${idx + 1} value (₹)`} className="field w-full" value={r.value} onChange={(e) => updateItem(r.key, { value: e.target.value })} data-testid={`order-item-value-${idx}`} />
-                      </div>
-                      <div className="col-span-2 sm:col-span-1 flex justify-end sm:pt-1.5">
-                        {items.length > 1 && (
-                          <button type="button" onClick={() => removeItem(r.key)} aria-label={`Remove item ${idx + 1}`} title="Remove this item" className="rounded-md px-2 py-1 text-sm text-red-600 hover:bg-red-50" data-testid={`order-item-remove-${idx}`}>✕</button>
-                        )}
-                      </div>
+                        );
+                      })}
                     </div>
-                  ))}
+                  </div>
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 bg-gray-50 px-3 py-2">
                     <button type="button" onClick={addItem} className="text-xs font-semibold text-[var(--theme-accent)]" data-testid="order-add-item">+ Add Item</button>
-                    <p className="text-sm font-semibold text-gray-800" data-testid="order-total-quantity">Total Quantity: {totalQty}</p>
-                    <p className="text-sm font-semibold text-gray-800" data-testid="order-total-base-value">Total Base Value: {formatOptionalRupees(totalBaseValue(items))}</p>
+                    <p className="text-sm font-semibold text-gray-800" data-testid="order-total-quantity">Total Qty: {totalQty}</p>
+                    <p className="text-sm font-semibold text-gray-800" data-testid="order-total-base-value">Total Amount: {formatTotalAmount(totalBaseValue(items))}</p>
                   </div>
                 </div>
               </div>

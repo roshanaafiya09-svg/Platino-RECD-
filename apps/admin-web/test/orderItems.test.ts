@@ -77,21 +77,21 @@ test("a single-item order is still just one row, with the same payload shape as 
 
 test("New Order form: an item table with + Add Item, a remove control, and the live total quantity", () => {
   assert.match(page, /data-testid="order-items"/);
-  for (const h of ["Item / Product details", "Quantity (Nos.)", "Value (₹)"]) assert.ok(page.includes(h), h);
+  for (const h of ["S.No", "Item Code", "Item Name", "Qty", "Unit Rate", "Amount", "HSN/SAC", "Net Amount", "Action"]) assert.ok(page.includes(h), h);
   assert.match(page, /onClick=\{addItem\}[^>]*data-testid="order-add-item">\+ Add Item<\/button>/);
   assert.match(page, /data-testid=\{`order-item-remove-\$\{idx\}`\}/);
   assert.match(page, /\{items\.length > 1 && \(/, "the last remaining row cannot be removed");
-  assert.match(page, /data-testid="order-total-quantity">Total Quantity: \{totalQty\}</);
+  assert.match(page, /data-testid="order-total-quantity">Total Qty: \{totalQty\}</);
   assert.match(page, /const totalQty = totalQuantity\(items\);/);
   for (const id of ["order-item-qty-", "order-item-product-"]) assert.ok(page.includes(id), id);
 });
 
 test("New Order form: every row has product and quantity; PO number, value, date and exhaust hookup are unchanged", () => {
-  const rowJsx = page.slice(page.indexOf("{items.map((r, idx) => ("), page.indexOf('data-testid="order-add-item"'));
+  const rowJsx = page.slice(page.indexOf("{items.map((r, idx) => {"), page.indexOf('data-testid="order-add-item"'));
   assert.ok(rowJsx.includes("required min={1} max={50}"), "quantity is a whole number");
   assert.ok(rowJsx.includes("<select required"), "the item is chosen per row");
   assert.match(page, /data-testid="order-po-number"/);
-  assert.match(page, />Value \(₹\)</);
+  assert.match(page, />Amount</);
   assert.match(page, />Order date</);
   assert.match(page, />Planned exhaust hookup</);
   assert.ok(page.includes("allowDuplicatePo: (canOverridePo && form.allowDuplicatePo) || undefined"), "the duplicate-PO rule is untouched");
@@ -129,17 +129,23 @@ test("an item's one set of details is saved on each of its units; items stay ind
   assert.deepEqual(rest[0].recdSerials, ["B-1", "B-2", "B-3"]);
 });
 
-test("New Order form: the only columns are Item, Quantity, Value; EVERY row has its own Value box", () => {
+test("New Order form: nine columns S.No, Item Code, Item Name, Qty, Unit Rate, Amount, HSN/SAC, Net Amount, Action; EVERY row has its own Amount box", () => {
   const table = page.slice(page.indexOf('data-testid="order-items"'), page.indexOf('data-testid="order-add-item"'));
-  const heads = ["Item / Product details", "Quantity (Nos.)", "Value (₹)"].map((h) => table.indexOf(`<span>${h}</span>`));
+  const heads = ["S.No", "Item Code", "Item Name", "Qty", "Unit Rate", "Amount", "HSN/SAC", "Net Amount", "Action"].map((h) => table.indexOf(`>${h}</span>`));
   assert.ok(heads.every((i) => i > 0), `all headers: ${heads}`);
   assert.deepEqual([...heads].sort((a, b) => a - b), heads);
-  const cells = ["order-item-product-", "order-item-qty-", "order-item-value-"].map((c) => table.indexOf(c));
+  assert.equal(/Disc Per|GST|tax/i.test(table), false, "no invented discount or tax column");
+  assert.match(table, /data-testid=\{`order-item-unit-rate-\$\{idx\}`\}>—<\/span>/, "Unit Rate shows a dash: no stored value");
+  assert.match(table, /data-testid=\{`order-item-net-amount-\$\{idx\}`\}>—<\/span>/, "Net Amount shows a dash: no stored value");
+  const cells = ["order-item-code-", "order-item-product-", "order-item-qty-", "order-item-unit-rate-", "order-item-value-", "order-item-hsn-", "order-item-net-amount-", "order-item-remove-"].map((c) => table.indexOf(c));
   assert.deepEqual([...cells].sort((a, b) => a - b), cells, "row cells in the same order as the headers");
   assert.match(table, /value=\{r\.value\} onChange=\{\(e\) => updateItem\(r\.key, \{ value: e\.target\.value \}\)\}/);
   assert.equal(/Whole order|form\.value/.test(page), false, "no order-wide value box");
   assert.match(page, /itemValue: first\.value,/);
-  assert.match(page, /Total Base Value: \{formatOptionalRupees\(totalBaseValue\(items\)\)\}/);
+  assert.match(page, /Total Amount: \{formatTotalAmount\(totalBaseValue\(items\)\)\}/);
+  assert.ok(page.includes("minimumFractionDigits: 2, maximumFractionDigits: 2"), "the footer total always shows two decimals");
+  assert.ok(page.includes("title={picked ? `${picked.name} (${picked.model})` : undefined}"), "the full product name is the hover title of the item select");
+  assert.equal(/Total Base Value:/.test(page), false, "the New Order footer says Total Amount");
   assert.equal(/Net Value/i.test(page + detail), false, "net value is not shown until its rule is confirmed");
 });
 
