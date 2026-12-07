@@ -181,5 +181,7 @@ test("order detail page: every item row (quantity, item) and the total quantity"
   assert.match(detail, /\{ id: "primary", quantity: order\.quantity, value: order\.itemValue, product: order\.product \},\s*\.\.\.order\.lineItems,/, "the order's own item first, then its other rows");
   assert.match(detail, /order\.quantity \+ order\.lineItems\.reduce\(\(sum, li\) => sum \+ li\.quantity, 0\)/);
   assert.match(detail, /data-testid="order-detail-total-quantity"/);
+  assert.match(detail, /<span className="label">Total Amount<\/span>\s*<span className="value font-semibold" data-testid="order-detail-total-base-value">/, "the details page labels the order total Total Amount");
+  assert.equal(/>Total Base Value</.test(detail), false, "no Total Base Value label is left on the details page");
   assert.match(detail, /Customer PO/, "the PO number is still shown on the order");
 });

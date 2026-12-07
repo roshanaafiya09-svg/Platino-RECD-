@@ -204,7 +204,7 @@ export default function OrderDetailPage() {
             <span className="value font-semibold" data-testid="order-detail-total-quantity">{order.quantity + order.lineItems.reduce((sum, li) => sum + li.quantity, 0)}</span>
           </div>
           <div className="data-card-row">
-            <span className="label">Total Base Value</span>
+            <span className="label">Total Amount</span>
             <span className="value font-semibold" data-testid="order-detail-total-base-value">{formatOptionalRupees(order.value)}</span>
           </div>
           {(order.itemValue === null || order.lineItems.some((li) => li.value === null)) && (
