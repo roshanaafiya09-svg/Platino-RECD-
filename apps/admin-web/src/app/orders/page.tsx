@@ -10,15 +10,20 @@ import { canOverrideDuplicatePo, paiseToRupees } from "@recd/shared";
 import { useAuth } from "@/components/AuthContext";
 import { DataTable } from "@/components/DataTable";
 import { formatOptionalRupees } from "@/lib/format";
-import { itemRowsProblem, newItemRow, padTo, rowAmounts, rowQty, toOrderItems, totalBaseValue, totalGst, totalNet, totalQuantity, type ItemRow } from "@/lib/orderItems";
+import { hsnSacLabel, itemRowsProblem, newItemRow, recordedOrderTotals, padTo, rowAmounts, rowQty, toOrderItems, totalBaseValue, totalGst, totalNet, totalQuantity, type ItemRow } from "@/lib/orderItems";
+
+type ListProduct = { name: string; model: string; hsnSacType?: string | null; hsnSacNo?: string | null };
 
 interface OrderRow {
   id: string;
   orderNumber: string;
   value: string | null;
+  /** Saved value and GST % of the first item row (null on older orders). */
+  itemValue: string | null;
+  gstPercent: string | null;
   customer: { name: string };
-  product: { name: string; model: string };
-  lineItems: { product: { name: string; model: string } }[];
+  product: ListProduct;
+  lineItems: { value: string | null; gstPercent: string | null; product: ListProduct }[];
   site: { companyName: string | null; currentStage: { label: string } } | null;
   poNumber: string | null;
   poDuplicateFlag: boolean;
@@ -27,9 +32,15 @@ interface OrderRow {
 
 /** All RECDs on this order - the base product plus any extra units added as line items
  * (the "add another RECD unit -> same order" path) - see the identical Sites-page fix. */
-function allProducts(o: OrderRow): { name: string; model: string }[] {
+function allProducts(o: OrderRow): ListProduct[] {
   return [o.product, ...o.lineItems.map((li) => li.product)];
 }
+
+/** Each different HSN/SAC code on the order, in item order; "—" stands for item(s) whose product has none. */
+const orderHsnCodes = (o: OrderRow) => Array.from(new Set(allProducts(o).map((p) => hsnSacLabel(p) || "—")));
+
+/** Plain amount for filtering and printing ("82600.00"), "—" when not recorded. */
+const plainAmount = (paise: bigint | null) => (paise === null ? "—" : paiseToRupees(paise).toFixed(2));
 
 interface Customer {
   id: string;
@@ -240,7 +251,7 @@ function OrdersPageInner() {
   }
 
   return (
-    <div className="space-y-6 max-w-5xl" data-testid="orders-page">
+    <div className="space-y-6 max-w-7xl" data-testid="orders-page">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 print:hidden">
         <div>
           <h1 className="text-xl sm:text-2xl font-semibold tracking-tight" style={{ color: "var(--text-heading)" }}>Orders</h1>
@@ -269,6 +280,7 @@ function OrdersPageInner() {
           {
             key: "orderNumber",
             label: "Order #",
+            className: "whitespace-nowrap",
             accessor: (o) => o.orderNumber,
             filterType: "text",
             alwaysVisible: true,
@@ -293,6 +305,7 @@ function OrdersPageInner() {
           {
             key: "serials",
             label: "RECD serial no.",
+            className: "min-w-[12rem]",
             accessorList: (o) => o.units.map((u) => u.serialNo ?? "pending"),
             render: (o) => (
               <span className="font-mono text-xs">
@@ -309,6 +322,7 @@ function OrdersPageInner() {
           {
             key: "product",
             label: "Product",
+            className: "min-w-[16rem]",
             accessorList: (o) => allProducts(o).map((p) => `${p.name} (${p.model})`),
             render: (o) => (
               <>
@@ -322,13 +336,36 @@ function OrdersPageInner() {
             ),
           },
           {
+            key: "hsnSac",
+            label: "HSN/SAC",
+            accessorList: orderHsnCodes,
+            render: (o) => orderHsnCodes(o).map((code) => <span key={code} className="block whitespace-nowrap">{code}</span>),
+          },
+          {
             key: "value",
             label: "Value",
+            align: "right",
             accessor: (o) => Number(o.value),
             filterType: "text",
             render: (o) => <span className="whitespace-nowrap">{formatOptionalRupees(o.value)}</span>,
           },
-          { key: "stage", label: "Current stage", accessor: (o) => o.site?.currentStage.label ?? "" },
+          {
+            key: "gstAmount",
+            label: "GST Amount",
+            align: "right",
+            accessor: (o) => plainAmount(recordedOrderTotals(o).gst),
+            filterType: "text",
+            render: (o) => formatPaise(recordedOrderTotals(o).gst),
+          },
+          {
+            key: "netAmount",
+            label: "Total Net Amount",
+            align: "right",
+            accessor: (o) => plainAmount(recordedOrderTotals(o).net),
+            filterType: "text",
+            render: (o) => formatPaise(recordedOrderTotals(o).net),
+          },
+          { key: "stage", label: "Current stage", className: "min-w-[8rem]", accessor: (o) => o.site?.currentStage.label ?? "" },
         ]}
       >
         {(filteredOrders) => (
@@ -350,6 +387,18 @@ function OrdersPageInner() {
                   <div className="data-card-row">
                     <span className="label">Value</span>
                     <span className="value font-semibold">{formatOptionalRupees(o.value)}</span>
+                  </div>
+                  <div className="data-card-row">
+                    <span className="label">HSN/SAC</span>
+                    <span className="value">{orderHsnCodes(o).join(", ")}</span>
+                  </div>
+                  <div className="data-card-row">
+                    <span className="label">GST Amount</span>
+                    <span className="value">{formatPaise(recordedOrderTotals(o).gst)}</span>
+                  </div>
+                  <div className="data-card-row">
+                    <span className="label">Total Net Amount</span>
+                    <span className="value font-semibold">{formatPaise(recordedOrderTotals(o).net)}</span>
                   </div>
                 </Link>
               ))
@@ -429,7 +478,7 @@ function OrdersPageInner() {
                       </div>
                       {items.map((r, idx) => {
                         const picked = products.find((pr) => pr.id === r.productId);
-                        const hsn = picked?.hsnSacNo ? [picked.hsnSacType, picked.hsnSacNo].filter(Boolean).join(" ") : "";
+                        const hsn = hsnSacLabel(picked);
                         const amounts = rowAmounts(r);
                         return (
                           <div key={r.key} className="grid grid-cols-[2rem_5.5rem_minmax(11rem,1fr)_4rem_6.5rem_7rem_5.5rem_4.5rem_6.5rem_7rem_2rem] items-start gap-1.5 border-t border-gray-200 px-3 py-2" data-testid={`order-item-row-${idx}`}>

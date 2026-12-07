@@ -8,7 +8,8 @@ import { mobileOrNone } from "@/lib/contactDisplay";
 import { useAuth } from "@/components/AuthContext";
 import { apiErrorMessage } from "@/lib/apiError";
 import { formatOptionalDate, formatOptionalRupees } from "@/lib/format";
-import { gstOnPaise, paiseToRupees, toHundredths } from "@recd/shared";
+import { paiseToRupees, toHundredths } from "@recd/shared";
+import { recordedAmounts, recordedOrderTotals } from "@/lib/orderItems";
 
 /** Calculated amounts (paise) with exactly two decimals; "—" when the order does not record what they need. */
 const formatPaise = (paise: bigint | null) => (paise === null ? "—" : `₹${paiseToRupees(paise).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
@@ -130,19 +131,12 @@ export default function OrderDetailPage() {
   if (error && !order) return <p className="text-sm text-red-600">{error}</p>;
   if (!order) return <p className="text-sm text-gray-500">Loading...</p>;
 
-  // GST and net amounts are not stored: they are worked out from each row's recorded value and GST % with the same rounding as the New Order form.
+  // GST and net amounts are not stored: see recordedAmounts (shared with the Orders list).
   const itemRows = [
     { id: "primary", quantity: order.quantity, value: order.itemValue, unitRate: order.unitRate, gstPercent: order.gstPercent, product: order.product },
     ...order.lineItems,
-  ].map((row) => {
-    const base = toHundredths(row.value);
-    const gst = base === null ? null : gstOnPaise(base, row.gstPercent);
-    return { ...row, gst, net: base === null || gst === null ? null : base + gst };
-  });
-  // A total is shown only when every row has the figure, so it can never be a partial sum.
-  const sumOrNull = (values: (bigint | null)[]) => values.reduce<bigint | null>((total, v) => (total === null || v === null ? null : total + v), BigInt(0));
-  const totalGstPaise = sumOrNull(itemRows.map((r) => r.gst));
-  const totalNetPaise = sumOrNull(itemRows.map((r) => r.net));
+  ].map((row) => ({ ...row, ...recordedAmounts(row.value, row.gstPercent) }));
+  const totals = recordedOrderTotals(order);
 
   const contact = order.customer.contacts[0];
   const siteMap = order.site ? mapsUrl(order.site.address, order.site.gpsLat, order.site.gpsLng) : null;
@@ -235,11 +229,11 @@ export default function OrderDetailPage() {
           </div>
           <div className="data-card-row">
             <span className="label">Total GST</span>
-            <span className="value font-semibold" data-testid="order-detail-total-gst">{formatPaise(totalGstPaise)}</span>
+            <span className="value font-semibold" data-testid="order-detail-total-gst">{formatPaise(totals.gst)}</span>
           </div>
           <div className="data-card-row">
             <span className="label">Total Net Amount</span>
-            <span className="value font-semibold" data-testid="order-detail-total-net">{formatPaise(totalNetPaise)}</span>
+            <span className="value font-semibold" data-testid="order-detail-total-net">{formatPaise(totals.net)}</span>
           </div>
           {(order.itemValue === null || order.lineItems.some((li) => li.value === null)) && (
             <p className="text-xs text-gray-500">Not every item has a recorded value, so this is the value recorded on the order, not a sum of the items.</p>

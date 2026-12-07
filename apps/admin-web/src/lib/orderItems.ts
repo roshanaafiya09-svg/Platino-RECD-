@@ -3,7 +3,7 @@
 // Row 1 becomes the order's own item and the others its extra line items. Every unit of every row has its own serial number; the other RECD and DG details
 // are entered once per row and apply to all of that row's units.
 
-import { lineAmounts, paiseToRupees, type LineAmounts } from "@recd/shared";
+import { gstOnPaise, lineAmounts, paiseToRupees, toHundredths, type LineAmounts } from "@recd/shared";
 
 export interface ItemRow {
   key: number;
@@ -103,3 +103,25 @@ export function toOrderItems(rows: ItemRow[], firstProductId: string): { first: 
   });
   return { first: payloads[0], rest: payloads.slice(1) };
 }
+
+/* ── Saved orders ─────────────────────────────────────────────────────────
+   GST and net amounts are not stored. The order details page and the Orders list both work them out HERE, from each row's saved value and GST %,
+   with the same rounding as the New Order form (per row, half-up to paise). */
+
+/** One saved row's amounts in paise; null where the order does not record what they need. */
+export function recordedAmounts(value: string | null, gstPercent: string | null): LineAmounts {
+  const base = toHundredths(value);
+  const gst = base === null ? null : gstOnPaise(base, gstPercent);
+  return { base, gst, net: base === null || gst === null ? null : base + gst };
+}
+
+/** A whole order's GST and net: a total exists only when every row has the figure, so it can never be a partial sum. */
+export function recordedOrderTotals(order: { itemValue: string | null; gstPercent: string | null; lineItems: { value: string | null; gstPercent: string | null }[] }) {
+  const rows = [recordedAmounts(order.itemValue, order.gstPercent), ...order.lineItems.map((li) => recordedAmounts(li.value, li.gstPercent))];
+  const total = (key: "gst" | "net") => rows.reduce<bigint | null>((sum, r) => (sum === null || r[key] === null ? null : sum + r[key]!), BigInt(0));
+  return { gst: total("gst"), net: total("net") };
+}
+
+/** The HSN/SAC code of a catalogue product as shown on screen ("HSN 84213990"), or "" when it has none. */
+export const hsnSacLabel = (product: { hsnSacType?: string | null; hsnSacNo?: string | null } | undefined): string =>
+  product?.hsnSacNo ? [product.hsnSacType, product.hsnSacNo].filter(Boolean).join(" ") : "";
