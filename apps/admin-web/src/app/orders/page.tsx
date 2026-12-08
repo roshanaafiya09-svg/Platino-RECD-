@@ -572,7 +572,6 @@ function OrdersPageInner() {
                               {padTo(r.serials, qty).map((serial, ui) => (
                                 <input
                                   key={ui}
-                                  required
                                   minLength={3}
                                   maxLength={40}
                                   placeholder={qty > 1 ? `Serial number ${ui + 1} of ${qty}` : "Serial number"}
@@ -612,7 +611,7 @@ function OrdersPageInner() {
                     </div>
                   );
                 })}
-                <p className="text-[11px] text-gray-400">Each physical RECD has its own unique serial number - it can never be reused. The other details are entered once per item and apply to all its units.</p>
+                <p className="text-[11px] text-gray-400">All of these details are optional; a serial number left blank can be added later from the order. Each physical RECD has its own unique serial number - it can never be reused. The other details are entered once per item and apply to all its units.</p>
               </div>
 
               <div>

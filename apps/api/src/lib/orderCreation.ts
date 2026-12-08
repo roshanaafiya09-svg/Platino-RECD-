@@ -206,7 +206,7 @@ export async function createNewOrder(input: NewOrderInput) {
       });
       await tx.recdUnit.createMany({
         data: input.serials.map((serialNo, i) => ({
-          serialNo, orderId: created.id, siteId: created.site?.id, productId: input.productId,
+          serialNo: serialNo || null, orderId: created.id, siteId: created.site?.id, productId: input.productId,
           ...unitEquipment(input.unitDetails?.[i]),
         })),
       });
@@ -215,7 +215,7 @@ export async function createNewOrder(input: NewOrderInput) {
         const li = await tx.orderLineItem.create({ data: { orderId: created.id, productId: item.productId, quantity: item.quantity, capacityKva: item.capacityKva, value: item.value, unitRate: item.unitRate, gstPercent: item.gstPercent } });
         await tx.recdUnit.createMany({
           data: item.serials.map((serialNo, i) => ({
-            serialNo, orderId: created.id, siteId: created.site?.id, productId: item.productId, lineItemId: li.id,
+            serialNo: serialNo || null, orderId: created.id, siteId: created.site?.id, productId: item.productId, lineItemId: li.id,
             ...unitEquipment(item.unitDetails?.[i]),
           })),
         });

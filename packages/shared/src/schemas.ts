@@ -71,6 +71,18 @@ export const recdSerialSchema = z
   .regex(/^[A-Za-z0-9][A-Za-z0-9\-_/.]*$/, "Use letters, digits and - _ / . only")
   .transform((v) => v.toUpperCase());
 
+/** A serial on the New Order form: may be left blank (the unit is then "serial pending"); a typed one must pass the same rules. */
+export const optionalRecdSerialSchema = z
+  .string()
+  .trim()
+  .transform((v, ctx) => {
+    if (!v) return "";
+    const parsed = recdSerialSchema.safeParse(v);
+    if (parsed.success) return parsed.data;
+    parsed.error.issues.forEach((issue) => ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue.message }));
+    return z.NEVER;
+  });
+
 // Customer / phone-only logins take the same Indian mobile rule as everything else and match the
 // stored number after normalising it, so "+91 98...", "098..." and "98..." are one and the same person.
 export const requestOtpSchema = z.object({
@@ -157,8 +169,8 @@ export const newOrderItemSchema = z.object({
   /** Price per unit and GST %. When given, the server sets `value` to quantity x unitRate. */
   unitRate: unitRateAmount.optional(),
   gstPercent: gstPercentValue.optional(),
-  /** One serial per unit of this row. */
-  recdSerials: z.array(recdSerialSchema),
+  /** One entry per unit of this row; "" where the serial is not known yet. */
+  recdSerials: z.array(optionalRecdSerialSchema),
   recdUnitDetails: z.array(recdUnitDetailSchema).optional(),
 }).superRefine((v, ctx) => {
   checkRatePair(v, ctx);
@@ -191,8 +203,8 @@ export const createOrderSchema = z.object({
   poNumber: z.string().trim().min(1, "PO number is required").max(60),
   poDate: z.string().datetime().optional(),
   allowDuplicatePo: z.boolean().optional(),
-  /** One serial per physical RECD: exactly `quantity` of them. */
-  recdSerials: z.array(recdSerialSchema),
+  /** One entry per physical RECD: exactly `quantity` of them, "" where the serial is not known yet. */
+  recdSerials: z.array(optionalRecdSerialSchema),
   /** Optional RECD Model No / RECD Unit per unit, in the same order as recdSerials. */
   recdUnitDetails: z.array(recdUnitDetailSchema).optional(),
   /** DG / RECD capacity (kVA) of the first item row (optional). */
@@ -206,9 +218,6 @@ export const createOrderSchema = z.object({
 }).superRefine((v, ctx) => {
   if (v.recdSerials.length !== v.quantity) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["recdSerials"], message: `Enter ${v.quantity} RECD serial number(s) - one per unit` });
-  }
-  if (new Set(v.recdSerials).size !== v.recdSerials.length) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["recdSerials"], message: "Duplicate serial numbers in this order" });
   }
   if (v.recdUnitDetails && v.recdUnitDetails.length !== v.quantity) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["recdUnitDetails"], message: `Give the RECD details for all ${v.quantity} unit(s), or none` });
@@ -233,7 +242,7 @@ export const createOrderSchema = z.object({
     }
   }
   // A serial can belong to one unit only - across ALL rows of the order.
-  const all = [...v.recdSerials, ...(v.extraItems ?? []).flatMap((i) => i.recdSerials)];
+  const all = [...v.recdSerials, ...(v.extraItems ?? []).flatMap((i) => i.recdSerials)].filter(Boolean);
   if (new Set(all).size !== all.length) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["recdSerials"], message: "Duplicate serial numbers in this order" });
   }

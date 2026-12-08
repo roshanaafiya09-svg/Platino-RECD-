@@ -63,9 +63,10 @@ test("item 1 may use a just-created product: its id is passed in, and the other 
   assert.equal(toOrderItems(rows, "new-id").first.productId, "new-id");
 });
 
-test("each problem is named by its row: no product, a missing serial, a repeated serial", () => {
+test("each problem is named by its row: no product, a repeated serial; blank serials are allowed", () => {
   assert.match(itemRowsProblem([row(1, "1", "p1", ["A-1"]), row(2, "1", "", ["B-1"])], "p1") ?? "", /^Item 2: please choose a product$/);
-  assert.match(itemRowsProblem([row(1, "2", "p1", ["A-1", " "])], "p1") ?? "", /^Item 1: enter the RECD serial number for each of the 2 unit\(s\)$/);
+  assert.equal(itemRowsProblem([row(1, "2", "p1", ["A-1", " "])], "p1"), null, "a serial may be left blank");
+  assert.equal(itemRowsProblem([row(1, "2", "p1", []), row(2, "1", "p2", [""])], "p1"), null, "several blank serials are not duplicates of each other");
   assert.equal(itemRowsProblem([row(1, "1", "p1", ["A-1"]), row(2, "1", "p2", ["a-1"])], "p1"), "The same serial number is entered twice", "even across different rows, ignoring case");
 });
 

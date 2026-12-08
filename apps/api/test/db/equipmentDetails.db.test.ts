@@ -181,6 +181,26 @@ describe("equipment details (New Order form -> Service Report form) against the 
     assert.deepEqual([u2.recdModelNo, u2.recdUnitName, site.dgSerialNo, site.dgModel, site.dgMake], [null, null, null, null, null]);
   });
 
+  test("all six fields may be left blank: units are saved serial-pending, and typed values stay with their own item row", async () => {
+    const typed = sn("OPT");
+    const r = await order(custA, {
+      quantity: 2, recdSerials: ["", ""],
+      extraItems: [
+        { productId, quantity: 1, recdSerials: [typed], recdUnitDetails: [{ modelNo: "ROW2-MODEL", dgMake: "ROW2-MAKE" }] },
+        { productId, quantity: 1, recdSerials: [""], recdUnitDetails: [{ dgSerialNo: "ROW3-DG" }] },
+      ],
+    });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const units = await unitsOf(r.body.id);
+    const rows = await prisma.orderLineItem.findMany({ where: { orderId: r.body.id }, orderBy: { createdAt: "asc" } });
+    const of = (lineItemId: string | null) => units.filter((u: any) => u.lineItemId === lineItemId).map((u: any) => [u.serialNo, u.recdModelNo, u.recdUnitName, u.dgSerialNo, u.dgModelNo, u.dgMake]);
+    const empty = [null, null, null, null, null, null];
+    assert.deepEqual(of(null), [empty, empty]);
+    assert.deepEqual(of(rows[0].id), [[typed, "ROW2-MODEL", null, null, null, "ROW2-MAKE"]]);
+    assert.deepEqual(of(rows[1].id), [[null, null, null, "ROW3-DG", null, null]]);
+    assert.equal((await order(custA, { recdSerials: [""] })).status, 201, "a second pending unit is not a duplicate");
+  });
+
   test("bad input is refused and creates nothing: wrong number of per-unit details, too-long text, a duplicate serial", async () => {
     const before = await prisma.order.count({ where: { customerId: custA.id } });
     assert.equal((await order(custA, { quantity: 2, recdSerials: [sn("X1"), sn("X2")], recdUnitDetails: [{ modelNo: "only one" }] })).status, 400);

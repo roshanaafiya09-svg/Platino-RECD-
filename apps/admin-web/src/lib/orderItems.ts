@@ -1,6 +1,6 @@
 // The item rows of the New Order form: ONE order and ONE PO number can hold many rows, each with an item, a quantity (Nos.), a unit rate and a GST %.
 // The base value (quantity x unit rate), GST amount and net amount are calculated from those (see lineAmounts in @recd/shared).
-// Row 1 becomes the order's own item and the others its extra line items. Every unit of every row has its own serial number; the other RECD and DG details
+// Row 1 becomes the order's own item and the others its extra line items. Every unit of every row can have its own serial number; the other RECD and DG details
 // are entered once per row and apply to all of that row's units.
 
 import { gstOnPaise, lineAmounts, paiseToRupees, toHundredths, type LineAmounts } from "@recd/shared";
@@ -13,7 +13,7 @@ export interface ItemRow {
   unitRate: string;
   /** GST % of this item, as typed. Never pre-filled. */
   gstPercent: string;
-  /** One RECD serial number per unit of the row. */
+  /** One RECD serial number per unit of the row; "" where not known yet. */
   serials: string[];
   /** Entered once for the row, saved on each of its units. */
   model: string;
@@ -60,9 +60,8 @@ export function itemRowsProblem(rows: ItemRow[], firstProductId: string): string
     if (!isQuantity(r.quantity)) return `${label}: enter a whole quantity from 1 to 50`;
     if (!isAmount(r.unitRate)) return `${label}: enter the unit rate (₹) - 0 or more, at most two decimals`;
     if (!isPercent(r.gstPercent)) return `${label}: enter the GST % - from 0 to 100, at most two decimals (type 0 for no GST)`;
-    if (padTo(r.serials, rowQty(r)).some((v) => !v.trim())) return `${label}: enter the RECD serial number for each of the ${rowQty(r)} unit(s)`;
   }
-  const upper = rows.flatMap((r) => padTo(r.serials, rowQty(r)).map((v) => v.trim().toUpperCase()));
+  const upper = rows.flatMap((r) => padTo(r.serials, rowQty(r)).map((v) => v.trim().toUpperCase())).filter(Boolean);
   if (new Set(upper).size !== upper.length) return "The same serial number is entered twice";
   return null;
 }

@@ -47,6 +47,17 @@ test("a serial can belong to one unit only - repeated within a row, across rows,
   assert.equal(createOrderSchema.safeParse({ ...example, extraItems: [{ productId: "p2", quantity: 1, recdSerials: ["BBB-1"] }, { productId: "p3", quantity: 1, recdSerials: ["BBB-1"] }] }).success, false, "across extra rows");
 });
 
+test("serials are optional on a new order: blanks pass and are never duplicates, typed ones keep the same rules", () => {
+  const blank = createOrderSchema.safeParse({ ...single, quantity: 2, recdSerials: ["", "  "], extraItems: [{ productId: "p2", quantity: 1, recdSerials: [""] }] });
+  assert.ok(blank.success);
+  assert.deepEqual(blank.data.recdSerials, ["", ""]);
+  const mixed = createOrderSchema.safeParse({ ...single, quantity: 2, recdSerials: [" abc-9 ", ""] });
+  assert.deepEqual(mixed.success && mixed.data.recdSerials, ["ABC-9", ""]);
+  assert.equal(createOrderSchema.safeParse({ ...single, recdSerials: ["AB"] }).success, false, "too short");
+  assert.equal(createOrderSchema.safeParse({ ...single, recdSerials: ["bad serial!"] }).success, false);
+  assert.equal(createOrderSchema.safeParse({ ...single, recdSerials: [] }).success, false, "still one entry per unit");
+});
+
 test("per-unit RECD details must cover every unit of the row (or be omitted); at most 30 extra rows", () => {
   assert.equal(createOrderSchema.safeParse({ ...single, extraItems: [{ productId: "p2", quantity: 2, recdSerials: ["BBB-1", "BBB-2"], recdUnitDetails: [{ modelNo: "m" }] }] }).success, false);
   assert.ok(createOrderSchema.safeParse({ ...single, extraItems: [{ productId: "p2", quantity: 2, recdSerials: ["BBB-1", "BBB-2"], recdUnitDetails: [{ modelNo: "m" }, {}] }] }).success);
