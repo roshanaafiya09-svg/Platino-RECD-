@@ -331,11 +331,11 @@ export default function OrderDetailPage() {
               {g.units.length > 0 && g.units.length !== g.quantity && (
                 <p className="text-xs text-gray-500">{g.units.length} unit record{g.units.length === 1 ? "" : "s"} saved for a quantity of {g.quantity}.</p>
               )}
-              {g.units.length > 0 && <div className="overflow-x-auto">
-                <table className="w-full min-w-[940px] border-collapse text-xs">
+              {/* The table is always shown (never hidden because values are blank). */}
+              <div className="overflow-x-auto" data-testid={`order-unit-table-${gi}`}>
+                <table className="w-full min-w-[860px] border-collapse text-xs">
                   <thead>
                     <tr className="bg-gray-50 text-left text-gray-500">
-                      <th className="w-12 border border-gray-200 px-2 py-2 font-medium">S.No</th>
                       <th className="w-16 border border-gray-200 px-2 py-2 text-right font-medium">KVA</th>
                       <th className="border border-gray-200 px-2 py-2 font-medium">RECD Serial No.</th>
                       <th className="border border-gray-200 px-2 py-2 font-medium">RECD Unit</th>
@@ -346,12 +346,11 @@ export default function OrderDetailPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {g.units.map((u, ui) => {
+                    {g.units.map((u) => {
                       // The unit's own DG details; an older unit (from before they were per unit) falls back to its order's single DG values.
                       const dg = { make: u.dgMake ?? order.site?.dgMake ?? null, model: u.dgModelNo ?? order.site?.dgModel ?? null, serial: u.dgSerialNo ?? order.site?.dgSerialNo ?? null };
                       return (
                         <tr key={u.id} data-testid="order-unit">
-                          <td className="border border-gray-200 px-2 py-1.5 text-gray-500">{ui + 1}</td>
                           <td className="border border-gray-200 px-2 py-1.5 text-right text-gray-700">{kva > 0 ? kva.toLocaleString("en-IN") : "—"}</td>
                           <td className="border border-gray-200 px-2 py-1.5">
                             {u.serialNo ? (
@@ -386,9 +385,17 @@ export default function OrderDetailPage() {
                         </tr>
                       );
                     })}
+                    {/* An older item can have fewer unit records than its quantity: the missing lines stay visible, empty, so the table always shows the quantity. */}
+                    {Array.from({ length: Math.max(0, g.quantity - g.units.length) }, (_, mi) => (
+                      <tr key={`missing-${mi}`} data-testid="order-unit-missing">
+                        <td className="border border-gray-200 px-2 py-1.5 text-right text-gray-700">{kva > 0 ? kva.toLocaleString("en-IN") : "—"}</td>
+                        <td className="border border-gray-200 px-2 py-1.5 text-gray-400">no unit record</td>
+                        {[0, 1, 2, 3, 4].map((c) => <td key={c} className="border border-gray-200 px-2 py-1.5 text-gray-400">—</td>)}
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
-              </div>}
+              </div>
             </div>
           );
         })}

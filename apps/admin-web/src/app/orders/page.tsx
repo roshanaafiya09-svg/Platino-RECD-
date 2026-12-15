@@ -589,10 +589,9 @@ function OrdersPageInner() {
                       </p>
                       {/* Wide table scrolls sideways inside the card on narrow screens instead of breaking the page layout. */}
                       <div className="overflow-x-auto">
-                        <table className="w-full min-w-[980px] border-collapse text-xs" data-testid={`order-unit-table-${ri}`}>
+                        <table className="w-full min-w-[900px] border-collapse text-xs" data-testid={`order-unit-table-${ri}`}>
                           <thead>
                             <tr className="bg-gray-50 text-left text-gray-500">
-                              <th className="w-12 border border-gray-200 px-2 py-2 font-medium">S.No</th>
                               <th className="w-16 border border-gray-200 px-2 py-2 text-right font-medium">KVA</th>
                               {cols.map(([, label]) => <th key={label} className="border border-gray-200 px-2 py-2 font-medium">{label}</th>)}
                             </tr>
@@ -600,7 +599,6 @@ function OrdersPageInner() {
                           <tbody>
                             {r.units.map((u, ui) => (
                               <tr key={ui} data-testid={`order-unit-row-${ri}-${ui}`}>
-                                <td className="border border-gray-200 px-2 py-1.5 text-gray-500">{ui + 1}</td>
                                 <td className="border border-gray-200 px-2 py-1.5 text-right text-gray-700" data-testid={`order-unit-kva-${ri}-${ui}`}>{kva > 0 ? kva.toLocaleString("en-IN") : "—"}</td>
                                 {cols.map(([field, label, placeholder, testId]) => (
                                   <td key={field} className="border border-gray-200 p-1">

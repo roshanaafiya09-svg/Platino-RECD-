@@ -117,12 +117,14 @@ test("New Order form: one unit table per item, one line per unit of THAT item's 
   assert.match(page, /data-testid=\{`order-item-section-\$\{ri\}`\}/);
   assert.match(page, /\{r\.units\.map\(\(u, ui\) => \(/, "the lines come from the item's own units, never from the order total");
   const head = page.slice(page.indexOf("order-unit-table-"), page.indexOf("<tbody>", page.indexOf("order-unit-table-")));
-  const at = [">S.No<", ">KVA<", "cols.map(([, label])"].map((h) => head.indexOf(h));
-  assert.ok(at.every((i) => i > 0) && [...at].sort((a, b) => a - b).join() === at.join(), "S.No, KVA, then the six detail columns");
+  const at = [">KVA<", "cols.map(([, label])"].map((h) => head.indexOf(h));
+  assert.ok(at.every((i) => i > 0) && [...at].sort((a, b) => a - b).join() === at.join(), "KVA, then the six detail columns");
+  assert.equal(head.includes("S.No"), false, "no S.No column in the unit table");
+  assert.equal(/\{ui \+ 1\}<\/td>/.test(page), false, "no row-number cell in the unit table");
   const cols = page.slice(page.indexOf("const cols = ["), page.indexOf("] as const;", page.indexOf("const cols = [")));
   const labels = ["RECD Serial No.", "RECD Unit", "RECD Model No.", "DG Make", "DG Serial No.", "DG Model No."].map((l) => cols.indexOf(`"${l}"`));
   assert.ok(labels.every((i) => i > 0) && [...labels].sort((a, b) => a - b).join() === labels.join(), "RECD Serial, RECD Unit, RECD Model, DG Make, DG Serial, DG Model");
-  assert.match(page, /className="overflow-x-auto"[\s\S]*min-w-\[980px\]/, "scrolls inside the card on narrow screens");
+  assert.match(page, /className="overflow-x-auto"[\s\S]*min-w-\[900px\]/, "scrolls inside the card on narrow screens");
   assert.match(page, /Number\(product\?\.capacityKva\)/, "KVA comes from the product's catalogue capacity");
   assert.match(page, /kva > 0 \? kva\.toLocaleString\("en-IN"\) : "—"/, "no capacity shows a dash");
   assert.equal(/capacityKva: /.test(page.slice(page.indexOf("api(\"/orders\", {"), page.indexOf("setOpen(false)"))), false, "the order request does not carry a second capacity");
@@ -265,13 +267,18 @@ test("RECD Unit is its own box and column: sent as unitName, never merged into t
 test("Order Details: one table per item in the approved column order, grouped by the item relationship (never by product), every item listed", () => {
   const details = readFileSync(new URL("../src/app/orders/[id]/page.tsx", import.meta.url), "utf8");
   const head = details.slice(details.indexOf("<thead>", details.indexOf("order-unit-group-")), details.indexOf("</thead>", details.indexOf("order-unit-group-")));
-  const cols = ["S.No", "KVA", "RECD Serial No.", "RECD Unit", "RECD Model No.", "DG Make", "DG Serial No.", "DG Model No."].map((c) => head.indexOf(`>${c}<`));
-  assert.ok(cols.every((i) => i > 0) && [...cols].sort((a, b) => a - b).join() === cols.join(), "S.No, KVA, RECD Serial, RECD Unit, RECD Model, DG Make, DG Serial, DG Model");
+  const cols = ["KVA", "RECD Serial No.", "RECD Unit", "RECD Model No.", "DG Make", "DG Serial No.", "DG Model No."].map((c) => head.indexOf(`>${c}<`));
+  assert.ok(cols.every((i) => i > 0) && [...cols].sort((a, b) => a - b).join() === cols.join(), "KVA, RECD Serial, RECD Unit, RECD Model, DG Make, DG Serial, DG Model");
   assert.match(details, /units: order\.units\.filter\(\(u\) => !u\.lineItemId\)/, "item 1 = the units with no line item");
   assert.match(details, /units: order\.units\.filter\(\(u\) => u\.lineItemId === li\.id\)/, "later items = their own line item id");
   const grouping = details.slice(details.indexOf("const unitGroups = ["), details.indexOf("];", details.indexOf("const unitGroups = [")));
   assert.equal(/productId|product\.id|product\.name|product\.model/.test(grouping.replace(/product: (order|li)\.product/g, "")), false, "never grouped by product");
   assert.equal(details.includes("filter((g) => g.units.length > 0)"), false, "an item with no unit records is still listed");
+  assert.equal(head.includes("S.No"), false, "no S.No column on the details table");
+  assert.equal(/\{ui \+ 1\}<\/td>/.test(details), false, "no row-number cell on the details table");
+  assert.match(details, /data-testid=\{`order-unit-table-\$\{gi\}`\}/, "the table is always rendered");
+  assert.equal(/g\.units\.length > 0 && <div className="overflow-x-auto"/.test(details), false, "the table is never hidden when an item has no unit records");
+  assert.match(details, /data-testid="order-unit-missing"/, "missing unit records still show as empty rows up to the quantity");
   assert.match(details, /data-testid="order-unit-group-empty"/);
   assert.match(details, /Item \{gi \+ 1\}/);
   assert.match(details, /Number\(g\.product\.capacityKva\)/, "KVA from the item's product capacity");
