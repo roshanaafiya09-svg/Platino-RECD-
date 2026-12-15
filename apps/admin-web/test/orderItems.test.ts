@@ -280,6 +280,15 @@ test("Order Details: one table per item in the approved column order, grouped by
   assert.equal(/g\.units\.length > 0 && <div className="overflow-x-auto"/.test(details), false, "the table is never hidden when an item has no unit records");
   assert.match(details, /data-testid="order-unit-missing"/, "missing unit records still show as empty rows up to the quantity");
   assert.match(details, /data-testid="order-unit-group-empty"/);
+  const itemsAt = details.indexOf('data-testid="order-detail-items"');
+  const itemRowAt = details.indexOf("data-testid={`order-detail-item-${i}`}");
+  const tableAt = details.indexOf("data-testid={`order-unit-table-${gi}`}");
+  const itemsEnd = details.indexOf("</table>", tableAt + 4000);
+  assert.ok(itemsAt > 0 && itemRowAt > itemsAt && tableAt > itemRowAt, "each equipment table sits inside the items table, right under its own item row");
+  assert.match(details, /const g = unitGroups\[i\]/, "item i shows the units of item i");
+  assert.equal(details.includes('data-testid="order-units"'), false, "no separate bottom card duplicating the tables");
+  assert.ok(details.indexOf('<h2 className="text-sm font-semibold">Dates</h2>') > tableAt, "the tables come before Dates, not after the other sections");
+  assert.ok(itemsEnd > 0);
   assert.match(details, /Item \{gi \+ 1\}/);
   assert.match(details, /Number\(g\.product\.capacityKva\)/, "KVA from the item's product capacity");
   assert.match(details, /overflow-x-auto/, "scrolls inside the card on narrow screens");

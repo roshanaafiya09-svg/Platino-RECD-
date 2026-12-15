@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { api } from "@/lib/apiClient";
@@ -195,7 +195,7 @@ export default function OrderDetailPage() {
           {/* Every item row of this order (one order, one PO): the order's own item first, then its additional rows. */}
           <div className="pt-2 border-t border-gray-100" data-testid="order-detail-items">
             <p className="text-xs text-gray-500 mb-1">Items on this order</p>
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto [container-type:inline-size]">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left text-xs text-gray-500">
@@ -210,8 +210,14 @@ export default function OrderDetailPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {itemRows.map((row, i) => (
-                    <tr key={row.id} className="border-t border-gray-100 text-gray-700" data-testid={`order-detail-item-${i}`}>
+                  {itemRows.map((row, i) => {
+                    // This item's own physical units (item 1 = units with no line item; later items = their own line item id).
+                    const g = unitGroups[i];
+                    const gi = i;
+                    const kva = Number(g.product.capacityKva);
+                    return (
+                    <Fragment key={row.id}>
+                    <tr className="border-t border-gray-100 text-gray-700" data-testid={`order-detail-item-${i}`}>
                       <td className="py-1.5 pr-3 text-gray-400">{i + 1}</td>
                       <td className="py-1.5 pr-3">{row.quantity}</td>
                       <td className="py-1.5 pr-3">{row.product.name} ({row.product.model})</td>
@@ -221,7 +227,91 @@ export default function OrderDetailPage() {
                       <td className="py-1.5 pr-3 text-right whitespace-nowrap" data-testid={`order-detail-item-gst-amount-${i}`}>{formatPaise(row.gst)}</td>
                       <td className="py-1.5 text-right whitespace-nowrap" data-testid={`order-detail-item-net-amount-${i}`}>{formatPaise(row.net)}</td>
                     </tr>
-                  ))}
+                    {/* The equipment table of THIS item, directly under it (always rendered; it scrolls sideways inside the card). */}
+                    <tr>
+                      <td colSpan={8} className="pb-4 pt-1">
+                        <div className="sticky left-0 w-[100cqw]">
+                    <div className="space-y-2" data-testid={`order-unit-group-${gi}`}>
+                      <p className="text-xs font-semibold uppercase tracking-wide text-gray-600">
+                        Item {gi + 1}
+                        <span className="ml-2 font-normal normal-case tracking-normal text-gray-500">{g.product.name} ({g.product.model}) · quantity {g.quantity}</span>
+                      </p>
+                      {g.units.length === 0 && <p className="text-xs text-gray-500" data-testid="order-unit-group-empty">No unit records are saved for this item (quantity {g.quantity}).</p>}
+                      {g.units.length > 0 && g.units.length !== g.quantity && (
+                        <p className="text-xs text-gray-500">{g.units.length} unit record{g.units.length === 1 ? "" : "s"} saved for a quantity of {g.quantity}.</p>
+                      )}
+                      {/* The table is always shown (never hidden because values are blank). */}
+                      <div className="overflow-x-auto" data-testid={`order-unit-table-${gi}`}>
+                        <table className="w-full min-w-[840px] border-collapse text-xs">
+                          <thead>
+                            <tr className="bg-gray-50 text-left text-gray-500">
+                              <th className="w-16 border border-gray-200 px-2 py-2 text-right font-medium">KVA</th>
+                              <th className="border border-gray-200 px-2 py-2 font-medium">RECD Serial No.</th>
+                              <th className="border border-gray-200 px-2 py-2 font-medium">RECD Unit</th>
+                              <th className="border border-gray-200 px-2 py-2 font-medium">RECD Model No.</th>
+                              <th className="border border-gray-200 px-2 py-2 font-medium">DG Make</th>
+                              <th className="border border-gray-200 px-2 py-2 font-medium">DG Serial No.</th>
+                              <th className="border border-gray-200 px-2 py-2 font-medium">DG Model No.</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {g.units.map((u) => {
+                              // The unit's own DG details; an older unit (from before they were per unit) falls back to its order's single DG values.
+                              const dg = { make: u.dgMake ?? order.site?.dgMake ?? null, model: u.dgModelNo ?? order.site?.dgModel ?? null, serial: u.dgSerialNo ?? order.site?.dgSerialNo ?? null };
+                              return (
+                                <tr key={u.id} data-testid="order-unit">
+                                  <td className="border border-gray-200 px-2 py-1.5 text-right text-gray-700">{kva > 0 ? kva.toLocaleString("en-IN") : "—"}</td>
+                                  <td className="border border-gray-200 px-2 py-1.5">
+                                    {u.serialNo ? (
+                                      <span className="font-mono font-semibold">{u.serialNo}</span>
+                                    ) : canManage ? (
+                                      <span className="flex flex-wrap items-center gap-2">
+                                        <span className="badge badge-accent">serial pending</span>
+                                        <input
+                                          className="field font-mono text-xs w-40"
+                                          placeholder="Enter serial no."
+                                          value={pendingSerials[u.id] ?? ""}
+                                          onChange={(e) => setPendingSerials((p) => ({ ...p, [u.id]: e.target.value }))}
+                                        />
+                                        <button
+                                          type="button"
+                                          disabled={savingUnitId === u.id || !(pendingSerials[u.id] ?? "").trim()}
+                                          onClick={() => saveSerial(u.id)}
+                                          className="btn-primary px-3 py-1.5 text-xs disabled:opacity-50"
+                                        >
+                                          {savingUnitId === u.id ? "Saving…" : "Save"}
+                                        </button>
+                                      </span>
+                                    ) : (
+                                      <span className="badge badge-accent">serial pending</span>
+                                    )}
+                                  </td>
+                                  <td className="border border-gray-200 px-2 py-1.5 break-words" data-testid="order-unit-name">{u.recdUnitName || "—"}</td>
+                                  <td className="border border-gray-200 px-2 py-1.5 break-words" data-testid="order-unit-model">{u.recdModelNo || "—"}</td>
+                                  <td className="border border-gray-200 px-2 py-1.5 break-words">{dg.make || "—"}</td>
+                                  <td className="border border-gray-200 px-2 py-1.5 font-mono break-words">{dg.serial || "—"}</td>
+                                  <td className="border border-gray-200 px-2 py-1.5 break-words">{dg.model || "—"}</td>
+                                </tr>
+                              );
+                            })}
+                            {/* An older item can have fewer unit records than its quantity: the missing lines stay visible, empty, so the table always shows the quantity. */}
+                            {Array.from({ length: Math.max(0, g.quantity - g.units.length) }, (_, mi) => (
+                              <tr key={`missing-${mi}`} data-testid="order-unit-missing">
+                                <td className="border border-gray-200 px-2 py-1.5 text-right text-gray-700">{kva > 0 ? kva.toLocaleString("en-IN") : "—"}</td>
+                                <td className="border border-gray-200 px-2 py-1.5 text-gray-400">no unit record</td>
+                                {[0, 1, 2, 3, 4].map((c) => <td key={c} className="border border-gray-200 px-2 py-1.5 text-gray-400">—</td>)}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                        </div>
+                      </td>
+                    </tr>
+                    </Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -311,95 +401,6 @@ export default function OrderDetailPage() {
           )}
         </section>
       </div>
-
-      <section className="card p-5 space-y-3" data-testid="order-units">
-        <h2 className="text-sm font-semibold">RECD units ({order.units.length})</h2>
-        <p className="text-xs text-gray-400">
-          Every physical RECD has its own unique serial number. Service tickets, reports, AMC and warranty are tracked against it.
-        </p>
-        {order.units.length === 0 && <p className="text-sm text-gray-400">No units recorded.</p>}
-        {/* Every item is listed, so an item that has no unit records (an older order) still shows its heading and quantity instead of vanishing. */}
-        {unitGroups.map((g, gi) => {
-          const kva = Number(g.product.capacityKva);
-          return (
-            <div key={g.id} className="space-y-2" data-testid={`order-unit-group-${gi}`}>
-              <p className="text-xs font-semibold uppercase tracking-wide text-gray-600">
-                Item {gi + 1}
-                <span className="ml-2 font-normal normal-case tracking-normal text-gray-500">{g.product.name} ({g.product.model}) · quantity {g.quantity}</span>
-              </p>
-              {g.units.length === 0 && <p className="text-xs text-gray-500" data-testid="order-unit-group-empty">No unit records are saved for this item (quantity {g.quantity}).</p>}
-              {g.units.length > 0 && g.units.length !== g.quantity && (
-                <p className="text-xs text-gray-500">{g.units.length} unit record{g.units.length === 1 ? "" : "s"} saved for a quantity of {g.quantity}.</p>
-              )}
-              {/* The table is always shown (never hidden because values are blank). */}
-              <div className="overflow-x-auto" data-testid={`order-unit-table-${gi}`}>
-                <table className="w-full min-w-[860px] border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-gray-50 text-left text-gray-500">
-                      <th className="w-16 border border-gray-200 px-2 py-2 text-right font-medium">KVA</th>
-                      <th className="border border-gray-200 px-2 py-2 font-medium">RECD Serial No.</th>
-                      <th className="border border-gray-200 px-2 py-2 font-medium">RECD Unit</th>
-                      <th className="border border-gray-200 px-2 py-2 font-medium">RECD Model No.</th>
-                      <th className="border border-gray-200 px-2 py-2 font-medium">DG Make</th>
-                      <th className="border border-gray-200 px-2 py-2 font-medium">DG Serial No.</th>
-                      <th className="border border-gray-200 px-2 py-2 font-medium">DG Model No.</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {g.units.map((u) => {
-                      // The unit's own DG details; an older unit (from before they were per unit) falls back to its order's single DG values.
-                      const dg = { make: u.dgMake ?? order.site?.dgMake ?? null, model: u.dgModelNo ?? order.site?.dgModel ?? null, serial: u.dgSerialNo ?? order.site?.dgSerialNo ?? null };
-                      return (
-                        <tr key={u.id} data-testid="order-unit">
-                          <td className="border border-gray-200 px-2 py-1.5 text-right text-gray-700">{kva > 0 ? kva.toLocaleString("en-IN") : "—"}</td>
-                          <td className="border border-gray-200 px-2 py-1.5">
-                            {u.serialNo ? (
-                              <span className="font-mono font-semibold">{u.serialNo}</span>
-                            ) : canManage ? (
-                              <span className="flex flex-wrap items-center gap-2">
-                                <span className="badge badge-accent">serial pending</span>
-                                <input
-                                  className="field font-mono text-xs w-40"
-                                  placeholder="Enter serial no."
-                                  value={pendingSerials[u.id] ?? ""}
-                                  onChange={(e) => setPendingSerials((p) => ({ ...p, [u.id]: e.target.value }))}
-                                />
-                                <button
-                                  type="button"
-                                  disabled={savingUnitId === u.id || !(pendingSerials[u.id] ?? "").trim()}
-                                  onClick={() => saveSerial(u.id)}
-                                  className="btn-primary px-3 py-1.5 text-xs disabled:opacity-50"
-                                >
-                                  {savingUnitId === u.id ? "Saving…" : "Save"}
-                                </button>
-                              </span>
-                            ) : (
-                              <span className="badge badge-accent">serial pending</span>
-                            )}
-                          </td>
-                          <td className="border border-gray-200 px-2 py-1.5 break-words" data-testid="order-unit-name">{u.recdUnitName || "—"}</td>
-                          <td className="border border-gray-200 px-2 py-1.5 break-words" data-testid="order-unit-model">{u.recdModelNo || "—"}</td>
-                          <td className="border border-gray-200 px-2 py-1.5 break-words">{dg.make || "—"}</td>
-                          <td className="border border-gray-200 px-2 py-1.5 font-mono break-words">{dg.serial || "—"}</td>
-                          <td className="border border-gray-200 px-2 py-1.5 break-words">{dg.model || "—"}</td>
-                        </tr>
-                      );
-                    })}
-                    {/* An older item can have fewer unit records than its quantity: the missing lines stay visible, empty, so the table always shows the quantity. */}
-                    {Array.from({ length: Math.max(0, g.quantity - g.units.length) }, (_, mi) => (
-                      <tr key={`missing-${mi}`} data-testid="order-unit-missing">
-                        <td className="border border-gray-200 px-2 py-1.5 text-right text-gray-700">{kva > 0 ? kva.toLocaleString("en-IN") : "—"}</td>
-                        <td className="border border-gray-200 px-2 py-1.5 text-gray-400">no unit record</td>
-                        {[0, 1, 2, 3, 4].map((c) => <td key={c} className="border border-gray-200 px-2 py-1.5 text-gray-400">—</td>)}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          );
-        })}
-      </section>
 
       <section>
         <div className="flex items-center justify-between mb-2">
