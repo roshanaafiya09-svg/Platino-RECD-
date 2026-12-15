@@ -44,10 +44,11 @@ test("order screens use the helpers instead of formatting null directly", () => 
   assert.match(read("apps/admin-web/src/app/customer/portal/page.tsx"), /formatOptionalDate\(site\.order\.orderDate\)/);
 });
 
-test("the legacy serial-entry error is unwrapped (no literal quotes) and serial rules are untouched", () => {
+test("serial rules are untouched: the serial-entry endpoint is unchanged, and the Order Details table carries no serial column or entry box", () => {
   const detail = read("apps/admin-web/src/app/orders/[id]/page.tsx");
-  assert.match(detail, /setError\(apiErrorMessage\(err, "Failed to save serial number"\)\)/);
-  assert.match(detail, /serialNo/);
+  assert.equal(detail.includes("RECD Serial No."), false, "the Order Details items table has no RECD Serial No. column");
+  assert.equal(detail.includes("Failed to save serial number"), false, "and no serial entry box on this page");
+  assert.match(read("apps/api/src/routes/recdUnits.ts"), /"\/:id\/serial"/, "the serial-entry endpoint itself is unchanged");
 });
 
 test("the unit screens fall back to 'Not set' for a missing site name (same as the order screens), never a bare 'Site'", () => {
