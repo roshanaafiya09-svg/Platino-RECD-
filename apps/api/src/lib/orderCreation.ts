@@ -204,18 +204,21 @@ export async function createNewOrder(input: NewOrderInput) {
         },
         include: { site: true },
       });
+      // Rows saved in one batch would share a timestamp, so each item and unit gets its own (one millisecond apart, in form order). Reads sort by it, which keeps the
+      // item sequence and the unit order exactly as entered without a schema change.
+      const base = Date.now();
       await tx.recdUnit.createMany({
         data: input.serials.map((serialNo, i) => ({
-          serialNo: serialNo || null, orderId: created.id, siteId: created.site?.id, productId: input.productId,
+          serialNo: serialNo || null, orderId: created.id, siteId: created.site?.id, productId: input.productId, createdAt: new Date(base + i),
           ...unitEquipment(input.unitDetails?.[i]),
         })),
       });
       // Extra item rows: each is an OrderLineItem of THIS order (so it shares the order id and PO number), with its own units and serials.
-      for (const item of extraItems) {
-        const li = await tx.orderLineItem.create({ data: { orderId: created.id, productId: item.productId, quantity: item.quantity, capacityKva: item.capacityKva, value: item.value, unitRate: item.unitRate, gstPercent: item.gstPercent } });
+      for (const [itemIndex, item] of extraItems.entries()) {
+        const li = await tx.orderLineItem.create({ data: { createdAt: new Date(base + 1000 * (itemIndex + 1)), orderId: created.id, productId: item.productId, quantity: item.quantity, capacityKva: item.capacityKva, value: item.value, unitRate: item.unitRate, gstPercent: item.gstPercent } });
         await tx.recdUnit.createMany({
           data: item.serials.map((serialNo, i) => ({
-            serialNo: serialNo || null, orderId: created.id, siteId: created.site?.id, productId: item.productId, lineItemId: li.id,
+            serialNo: serialNo || null, orderId: created.id, siteId: created.site?.id, productId: item.productId, lineItemId: li.id, createdAt: new Date(base + 1000 * (itemIndex + 1) + i),
             ...unitEquipment(item.unitDetails?.[i]),
           })),
         });

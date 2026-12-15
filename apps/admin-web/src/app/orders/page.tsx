@@ -10,7 +10,7 @@ import { canOverrideDuplicatePo, paiseToRupees } from "@recd/shared";
 import { useAuth } from "@/components/AuthContext";
 import { DataTable } from "@/components/DataTable";
 import { formatOptionalRupees } from "@/lib/format";
-import { hsnSacLabel, itemRowsProblem, newItemRow, recordedOrderTotals, padTo, rowAmounts, rowQty, toOrderItems, totalBaseValue, totalGst, totalNet, totalQuantity, type ItemRow } from "@/lib/orderItems";
+import { hsnSacLabel, itemRowsProblem, newItemRow, parseQuantity, recordedOrderTotals, resizeUnits, rowAmounts, toOrderItems, totalBaseValue, totalGst, totalNet, totalQuantity, unitHasData, unitsLostByResize, type ItemRow, type UnitRow } from "@/lib/orderItems";
 
 type ListProduct = { name: string; model: string; hsnSacType?: string | null; hsnSacNo?: string | null };
 
@@ -61,6 +61,8 @@ interface Product {
   itemCode?: string | null;
   hsnSacType?: string | null;
   hsnSacNo?: string | null;
+  /** The catalogue capacity (kVA): repeated on every unit row of an item of this product. */
+  capacityKva?: string | number | null;
 }
 
 const EXHAUST_OPTIONS = [
@@ -112,26 +114,37 @@ function OrdersPageInner() {
     poDate: "",
     allowDuplicatePo: false,
   });
-  // The item rows of ONE order (one PO): row 1 becomes the order's own item, the others its extra line items. Every row has its own units, each with its own serial.
-  // Only the serial number is per unit; the RECD Model No / Unit and DG Serial No / Model No / Make are entered once per row and apply to all its units.
+  // The item rows of ONE order (one PO): row 1 becomes the order's own item, the others its extra line items. Every item has its OWN unit table with one line per
+  // physical unit (as many lines as its quantity); each line holds that unit's serial and RECD / DG details, all optional.
   const [items, setItems] = useState<ItemRow[]>([newItemRow(1)]);
   const totalQty = totalQuantity(items);
+  const hasUnitData = (r: ItemRow) => r.units.some(unitHasData);
   function updateItem(key: number, patch: Partial<ItemRow>) {
     setItems((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  }
+  /** A quantity change adds or removes unit lines of THAT item only. Lines that hold typed details are never dropped without asking. */
+  function changeQuantity(key: number, text: string) {
+    const idx = items.findIndex((r) => r.key === key);
+    const row = items[idx];
+    const n = parseQuantity(text);
+    if (n !== null && n < row.units.length) {
+      const lost = unitsLostByResize(row.units, n);
+      if (lost > 0 && !window.confirm(`Item ${idx + 1}: reducing the quantity to ${n} removes unit line${row.units.length - n > 1 ? "s" : ""} ${n + 1}-${row.units.length}, which hold details you entered for ${lost} unit${lost > 1 ? "s" : ""}. Discard those details?`)) return;
+    }
+    // While the box is empty or not a valid quantity the lines stay as they are.
+    setItems((prev) => prev.map((r) => (r.key === key ? { ...r, quantity: text, units: n === null ? r.units : resizeUnits(r.units, n) } : r)));
+  }
+  function setUnit(key: number, ui: number, patch: Partial<UnitRow>) {
+    setItems((prev) => prev.map((r) => (r.key === key ? { ...r, units: r.units.map((u, i) => (i === ui ? { ...u, ...patch } : u)) } : r)));
   }
   function addItem() {
     setItems((prev) => [...prev, newItemRow(Math.max(0, ...prev.map((r) => r.key)) + 1)]);
   }
   function removeItem(key: number) {
+    if (items.length <= 1) return;
+    const idx = items.findIndex((r) => r.key === key);
+    if (hasUnitData(items[idx]) && !window.confirm(`Remove item ${idx + 1}? The unit details you entered for it will be discarded.`)) return;
     setItems((prev) => (prev.length > 1 ? prev.filter((r) => r.key !== key) : prev));
-  }
-  function setSerial(key: number, i: number, v: string) {
-    setItems((prev) => prev.map((r) => {
-      if (r.key !== key) return r;
-      const serials = padTo(r.serials, rowQty(r));
-      serials[i] = v;
-      return { ...r, serials };
-    }));
   }
   function load() {
     api<OrderRow[]>("/orders").then(setOrders).catch((err) => setError(err instanceof Error ? err.message : "Failed to load orders"));
@@ -502,7 +515,7 @@ function OrdersPageInner() {
                                 </select>
                               )}
                             </div>
-                            <input type="number" required min={1} max={50} aria-label={`Item ${idx + 1} quantity (Nos.)`} className="field w-full text-right" value={r.quantity} onChange={(e) => updateItem(r.key, { quantity: e.target.value })} data-testid={`order-item-qty-${idx}`} />
+                            <input type="number" required min={1} max={50} aria-label={`Item ${idx + 1} quantity (Nos.)`} className="field w-full text-right" value={r.quantity} onChange={(e) => changeQuantity(r.key, e.target.value)} data-testid={`order-item-qty-${idx}`} />
                             <input type="number" required min={0} step="0.01" aria-label={`Item ${idx + 1} unit rate (₹)`} className="field w-full text-right" value={r.unitRate} onChange={(e) => updateItem(r.key, { unitRate: e.target.value })} data-testid={`order-item-unit-rate-${idx}`} />
                             <span className="pt-2.5 text-right text-xs font-medium text-gray-700" data-testid={`order-item-value-${idx}`}>{formatPaise(amounts.base)}</span>
                             <span className="pt-2.5 truncate text-xs text-gray-600" title={hsn || undefined} data-testid={`order-item-hsn-${idx}`}>{idx === 0 && newProduct ? "—" : hsn || "—"}</span>
@@ -555,63 +568,63 @@ function OrdersPageInner() {
               </label>
               )}
 
-              {/* Equipment: ONE section per item, whatever its quantity - RECD details on the left, DG details on the right. Only the serial number is entered per unit. */}
+              {/* Unit details: ONE table per item with ONE line per physical unit (the item's quantity). Every box is optional; a blank serial leaves the unit "serial pending". */}
               <div className="space-y-3" data-testid="order-equipment">
                 {items.map((r, ri) => {
-                  const qty = rowQty(r);
-                  // Position of this item's first unit among all units of the order (keeps one running number for the serial boxes).
-                  const firstUnit = totalQuantity(items.slice(0, ri));
+                  const product = products.find((pr) => pr.id === r.productId);
+                  const kva = ri === 0 && newProduct ? 0 : Number(product?.capacityKva);
+                  const cols = [
+                    ["serial", "RECD Serial No.", "Serial number", "serial"],
+                    ["unitName", "RECD Unit", "RECD unit", "unit"],
+                    ["model", "RECD Model No.", "RECD model no", "model"],
+                    ["dgMake", "DG Make", "DG make", "dg-make"],
+                    ["dgSerial", "DG Serial No.", "DG serial no", "dg-serial"],
+                    ["dgModel", "DG Model No.", "DG model no", "dg-model"],
+                  ] as const;
                   return (
-                    <div key={r.key} className="rounded-lg border border-gray-200 p-3 space-y-3" data-testid={`order-item-section-${ri}`}>
-                      <p className="text-xs font-semibold text-gray-600">Item {ri + 1}{qty > 1 ? ` · quantity ${qty}` : ""}</p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3">
-                        <div className="space-y-3">
-                          <div>
-                            <label className="block text-xs font-medium text-gray-500 mb-1">RECD serial number</label>
-                            <div className="space-y-2">
-                              {padTo(r.serials, qty).map((serial, ui) => (
-                                <input
-                                  key={ui}
-                                  minLength={3}
-                                  maxLength={40}
-                                  placeholder={qty > 1 ? `Serial number ${ui + 1} of ${qty}` : "Serial number"}
-                                  aria-label={`Item ${ri + 1} RECD serial number ${ui + 1} of ${qty}`}
-                                  className="field w-full font-mono"
-                                  value={serial}
-                                  onChange={(e) => setSerial(r.key, ui, e.target.value)}
-                                  data-testid={`order-serial-${firstUnit + ui}`}
-                                />
-                              ))}
-                            </div>
-                          </div>
-                          <div>
-                            <label className="block text-xs font-medium text-gray-500 mb-1">RECD Model No</label>
-                            <input type="text" maxLength={120} placeholder="RECD model no" className="field w-full" value={r.model} onChange={(e) => updateItem(r.key, { model: e.target.value })} data-testid={`order-recd-model-${ri}`} />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-medium text-gray-500 mb-1">RECD Unit</label>
-                            <input type="text" maxLength={120} placeholder="RECD unit" className="field w-full" value={r.unitName} onChange={(e) => updateItem(r.key, { unitName: e.target.value })} data-testid={`order-recd-unit-${ri}`} />
-                          </div>
-                        </div>
-                        <div className="space-y-3">
-                          <div>
-                            <label className="block text-xs font-medium text-gray-500 mb-1">DG Serial No</label>
-                            <input type="text" maxLength={120} placeholder="DG serial no" className="field w-full font-mono" value={r.dgSerial} onChange={(e) => updateItem(r.key, { dgSerial: e.target.value })} data-testid={`order-dg-serial-${ri}`} />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-medium text-gray-500 mb-1">DG Model No</label>
-                            <input type="text" maxLength={120} placeholder="DG model no" className="field w-full" value={r.dgModel} onChange={(e) => updateItem(r.key, { dgModel: e.target.value })} data-testid={`order-dg-model-${ri}`} />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-medium text-gray-500 mb-1">DG Make</label>
-                            <input type="text" maxLength={120} placeholder="DG make" className="field w-full" value={r.dgMake} onChange={(e) => updateItem(r.key, { dgMake: e.target.value })} data-testid={`order-dg-make-${ri}`} />
-                          </div>
-                        </div>
+                    <div key={r.key} className="rounded-lg border border-gray-200 p-3 space-y-2" data-testid={`order-item-section-${ri}`}>
+                      <p className="text-xs font-semibold uppercase tracking-wide text-gray-600" data-testid={`order-item-heading-${ri}`}>
+                        Item {ri + 1}
+                        <span className="ml-2 font-normal normal-case tracking-normal text-gray-500">{r.units.length} unit{r.units.length === 1 ? "" : "s"}{product && !(ri === 0 && newProduct) ? ` · ${product.name} (${product.model})` : ""}</span>
+                      </p>
+                      {/* Wide table scrolls sideways inside the card on narrow screens instead of breaking the page layout. */}
+                      <div className="overflow-x-auto">
+                        <table className="w-full min-w-[980px] border-collapse text-xs" data-testid={`order-unit-table-${ri}`}>
+                          <thead>
+                            <tr className="bg-gray-50 text-left text-gray-500">
+                              <th className="w-12 border border-gray-200 px-2 py-2 font-medium">S.No</th>
+                              <th className="w-16 border border-gray-200 px-2 py-2 text-right font-medium">KVA</th>
+                              {cols.map(([, label]) => <th key={label} className="border border-gray-200 px-2 py-2 font-medium">{label}</th>)}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {r.units.map((u, ui) => (
+                              <tr key={ui} data-testid={`order-unit-row-${ri}-${ui}`}>
+                                <td className="border border-gray-200 px-2 py-1.5 text-gray-500">{ui + 1}</td>
+                                <td className="border border-gray-200 px-2 py-1.5 text-right text-gray-700" data-testid={`order-unit-kva-${ri}-${ui}`}>{kva > 0 ? kva.toLocaleString("en-IN") : "—"}</td>
+                                {cols.map(([field, label, placeholder, testId]) => (
+                                  <td key={field} className="border border-gray-200 p-1">
+                                    <input
+                                      type="text"
+                                      maxLength={field === "serial" ? 40 : 120}
+                                      placeholder={placeholder}
+                                      aria-label={`Item ${ri + 1} unit ${ui + 1} ${label}`}
+                                      className={`field w-full min-w-0 ${field === "serial" || field === "dgSerial" ? "font-mono" : ""}`}
+                                      value={u[field]}
+                                      onChange={(e) => setUnit(r.key, ui, { [field]: e.target.value })}
+                                      data-testid={`order-unit-${ri}-${ui}-${testId}`}
+                                    />
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       </div>
                     </div>
                   );
                 })}
-                <p className="text-[11px] text-gray-400">All of these details are optional; a serial number left blank can be added later from the order. Each physical RECD has its own unique serial number - it can never be reused. The other details are entered once per item and apply to all its units.</p>
+                <p className="text-[11px] text-gray-400" data-testid="order-total-units">Total physical units: {totalQty}. All of these details are optional; a serial number left blank can be added later from the order. Each physical RECD has its own unique serial number - it can never be reused.</p>
               </div>
 
               <div>

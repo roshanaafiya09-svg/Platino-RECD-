@@ -38,6 +38,8 @@ interface OrderDetail {
   poDuplicateFlag: boolean;
   units: Array<{
     id: string; serialNo: string | null; status: string; product: { name: string; model: string };
+    /** The order item the unit belongs to: null = the order's own (first) item, otherwise the id of one of `lineItems`. */
+    lineItemId: string | null;
     /** Typed on the New Order form: this unit's RECD details and its own DG details (null = not entered). */
     recdModelNo: string | null; recdUnitName: string | null; dgSerialNo: string | null; dgModelNo: string | null; dgMake: string | null;
   }>;
@@ -54,7 +56,7 @@ interface OrderDetail {
   /** Price per unit and GST % of the first item row; null on orders made before they were recorded. */
   unitRate: string | null;
   gstPercent: string | null;
-  lineItems: Array<{ id: string; quantity: number; value: string | null; unitRate: string | null; gstPercent: string | null; product: { name: string; model: string } }>;
+  lineItems: Array<{ id: string; quantity: number; value: string | null; unitRate: string | null; gstPercent: string | null; product: { name: string; model: string; capacityKva?: string | null } }>;
   salesEngineer: { name: string } | null;
   site: {
     id: string;
@@ -137,6 +139,11 @@ export default function OrderDetailPage() {
     ...order.lineItems,
   ].map((row) => ({ ...row, ...recordedAmounts(row.value, row.gstPercent) }));
   const totals = recordedOrderTotals(order);
+  // The physical units of each item, in the order the items were entered: the order's own item first (units without a line item), then each extra row.
+  const unitGroups = [
+    { id: "primary", product: order.product, quantity: order.quantity, units: order.units.filter((u) => !u.lineItemId) },
+    ...order.lineItems.map((li) => ({ id: li.id, product: li.product, quantity: li.quantity, units: order.units.filter((u) => u.lineItemId === li.id) })),
+  ];
 
   const contact = order.customer.contacts[0];
   const siteMap = order.site ? mapsUrl(order.site.address, order.site.gpsLat, order.site.gpsLng) : null;
@@ -311,57 +318,78 @@ export default function OrderDetailPage() {
           Every physical RECD has its own unique serial number. Service tickets, reports, AMC and warranty are tracked against it.
         </p>
         {order.units.length === 0 && <p className="text-sm text-gray-400">No units recorded.</p>}
-        <div className="divide-y divide-gray-100">
-          {order.units.map((u) => {
-            // The unit's own DG details; an older unit (from before they were per unit) falls back to its order's single DG values.
-            const dg = { make: u.dgMake ?? order.site?.dgMake ?? null, model: u.dgModelNo ?? order.site?.dgModel ?? null, serial: u.dgSerialNo ?? order.site?.dgSerialNo ?? null };
-            const hasEquipment = !!(u.recdModelNo || u.recdUnitName || u.dgMake || u.dgModelNo || u.dgSerialNo || order.site?.dgMake || order.site?.dgSerialNo);
-            return (
-            <div key={u.id} className="py-2" data-testid="order-unit">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm text-gray-700">{u.product.name} ({u.product.model})</span>
-              {u.serialNo ? (
-                <span className="font-mono text-xs font-semibold">{u.serialNo}</span>
-              ) : canManage ? (
-                <span className="flex items-center gap-2">
-                  <span className="badge badge-accent">serial pending</span>
-                  <input
-                    className="field font-mono text-xs w-44"
-                    placeholder="Enter serial no."
-                    value={pendingSerials[u.id] ?? ""}
-                    onChange={(e) => setPendingSerials((p) => ({ ...p, [u.id]: e.target.value }))}
-                  />
-                  <button
-                    type="button"
-                    disabled={savingUnitId === u.id || !(pendingSerials[u.id] ?? "").trim()}
-                    onClick={() => saveSerial(u.id)}
-                    className="btn-primary px-3 py-1.5 text-xs disabled:opacity-50"
-                  >
-                    {savingUnitId === u.id ? "Saving…" : "Save"}
-                  </button>
-                </span>
-              ) : (
-                <span className="badge badge-accent">serial pending</span>
+        {unitGroups.filter((g) => g.units.length > 0).map((g, gi) => {
+          const kva = Number(g.product.capacityKva);
+          return (
+            <div key={g.id} className="space-y-2" data-testid={`order-unit-group-${gi}`}>
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-600">
+                Item {unitGroups.indexOf(g) + 1}
+                <span className="ml-2 font-normal normal-case tracking-normal text-gray-500">{g.product.name} ({g.product.model}) · quantity {g.quantity}</span>
+              </p>
+              {g.units.length !== g.quantity && (
+                <p className="text-xs text-gray-500">{g.units.length} unit record{g.units.length === 1 ? "" : "s"} saved for a quantity of {g.quantity}.</p>
               )}
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[940px] border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-gray-50 text-left text-gray-500">
+                      <th className="w-12 border border-gray-200 px-2 py-2 font-medium">S.No</th>
+                      <th className="w-16 border border-gray-200 px-2 py-2 text-right font-medium">KVA</th>
+                      <th className="border border-gray-200 px-2 py-2 font-medium">RECD Serial No.</th>
+                      <th className="border border-gray-200 px-2 py-2 font-medium">RECD Unit</th>
+                      <th className="border border-gray-200 px-2 py-2 font-medium">RECD Model No.</th>
+                      <th className="border border-gray-200 px-2 py-2 font-medium">DG Make</th>
+                      <th className="border border-gray-200 px-2 py-2 font-medium">DG Serial No.</th>
+                      <th className="border border-gray-200 px-2 py-2 font-medium">DG Model No.</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {g.units.map((u, ui) => {
+                      // The unit's own DG details; an older unit (from before they were per unit) falls back to its order's single DG values.
+                      const dg = { make: u.dgMake ?? order.site?.dgMake ?? null, model: u.dgModelNo ?? order.site?.dgModel ?? null, serial: u.dgSerialNo ?? order.site?.dgSerialNo ?? null };
+                      return (
+                        <tr key={u.id} data-testid="order-unit">
+                          <td className="border border-gray-200 px-2 py-1.5 text-gray-500">{ui + 1}</td>
+                          <td className="border border-gray-200 px-2 py-1.5 text-right text-gray-700">{kva > 0 ? kva.toLocaleString("en-IN") : "—"}</td>
+                          <td className="border border-gray-200 px-2 py-1.5">
+                            {u.serialNo ? (
+                              <span className="font-mono font-semibold">{u.serialNo}</span>
+                            ) : canManage ? (
+                              <span className="flex flex-wrap items-center gap-2">
+                                <span className="badge badge-accent">serial pending</span>
+                                <input
+                                  className="field font-mono text-xs w-40"
+                                  placeholder="Enter serial no."
+                                  value={pendingSerials[u.id] ?? ""}
+                                  onChange={(e) => setPendingSerials((p) => ({ ...p, [u.id]: e.target.value }))}
+                                />
+                                <button
+                                  type="button"
+                                  disabled={savingUnitId === u.id || !(pendingSerials[u.id] ?? "").trim()}
+                                  onClick={() => saveSerial(u.id)}
+                                  className="btn-primary px-3 py-1.5 text-xs disabled:opacity-50"
+                                >
+                                  {savingUnitId === u.id ? "Saving…" : "Save"}
+                                </button>
+                              </span>
+                            ) : (
+                              <span className="badge badge-accent">serial pending</span>
+                            )}
+                          </td>
+                          <td className="border border-gray-200 px-2 py-1.5 break-words" data-testid="order-unit-name">{u.recdUnitName || "—"}</td>
+                          <td className="border border-gray-200 px-2 py-1.5 break-words" data-testid="order-unit-model">{u.recdModelNo || "—"}</td>
+                          <td className="border border-gray-200 px-2 py-1.5 break-words">{dg.make || "—"}</td>
+                          <td className="border border-gray-200 px-2 py-1.5 font-mono break-words">{dg.serial || "—"}</td>
+                          <td className="border border-gray-200 px-2 py-1.5 break-words">{dg.model || "—"}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
-            {hasEquipment && (
-              <dl className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 rounded-lg bg-gray-50 p-3 text-xs sm:grid-cols-2" data-testid="order-unit-equipment">
-                {([
-                  ["RECD Unit", u.recdUnitName, "DG Make", dg.make],
-                  ["RECD Model No", u.recdModelNo, "DG Model No", dg.model],
-                  ["RECD Serial No", u.serialNo, "DG Serial No", dg.serial],
-                ] as const).map(([lk, lv, rk, rv]) => (
-                  <div key={lk} className="contents">
-                    <div><dt className="text-gray-500">{lk}</dt><dd className="font-medium text-gray-800 break-words">{lv || "Not recorded"}</dd></div>
-                    <div><dt className="text-gray-500">{rk}</dt><dd className="font-medium text-gray-800 break-words">{rv || "Not recorded"}</dd></div>
-                  </div>
-                ))}
-              </dl>
-            )}
-            </div>
-            );
-          })}
-        </div>
+          );
+        })}
       </section>
 
       <section>

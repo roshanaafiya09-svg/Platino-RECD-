@@ -1,9 +1,21 @@
 // The item rows of the New Order form: ONE order and ONE PO number can hold many rows, each with an item, a quantity (Nos.), a unit rate and a GST %.
 // The base value (quantity x unit rate), GST amount and net amount are calculated from those (see lineAmounts in @recd/shared).
-// Row 1 becomes the order's own item and the others its extra line items. Every unit of every row can have its own serial number; the other RECD and DG details
-// are entered once per row and apply to all of that row's units.
+// Row 1 becomes the order's own item and the others its extra line items. Every physical unit of every row has its OWN line in the unit table (serial, RECD model,
+// DG make, DG serial, DG model), all optional; the number of lines is that row's quantity.
 
 import { gstOnPaise, lineAmounts, paiseToRupees, toHundredths, type LineAmounts } from "@recd/shared";
+
+/** The details of ONE physical RECD unit, typed in the unit table under its item. Every box is optional; a blank serial means "serial pending". */
+export interface UnitRow {
+  serial: string;
+  unitName: string;
+  model: string;
+  dgMake: string;
+  dgSerial: string;
+  dgModel: string;
+}
+
+export const newUnitRow = (): UnitRow => ({ serial: "", unitName: "", model: "", dgMake: "", dgSerial: "", dgModel: "" });
 
 export interface ItemRow {
   key: number;
@@ -13,22 +25,29 @@ export interface ItemRow {
   unitRate: string;
   /** GST % of this item, as typed. Never pre-filled. */
   gstPercent: string;
-  /** One RECD serial number per unit of the row; "" where not known yet. */
-  serials: string[];
-  /** Entered once for the row, saved on each of its units. */
-  model: string;
-  unitName: string;
-  dgSerial: string;
-  dgModel: string;
-  dgMake: string;
+  /** One entry per physical unit of THIS item (kept in step with the quantity by the form; see resizeUnits). */
+  units: UnitRow[];
 }
 
-export const newItemRow = (key: number): ItemRow => ({ key, quantity: "1", productId: "", unitRate: "", gstPercent: "", serials: [""], model: "", unitName: "", dgSerial: "", dgModel: "", dgMake: "" });
+export const newItemRow = (key: number): ItemRow => ({ key, quantity: "1", productId: "", unitRate: "", gstPercent: "", units: [newUnitRow()] });
 
-/** A row's quantity as the form uses it: a whole number from 1 to 50 (anything else counts as 1). */
+/** A quantity as typed: a whole number from 1 to 50, otherwise null. */
+export const parseQuantity = (v: string): number | null => (/^\d+$/.test(v.trim()) && Number(v) >= 1 && Number(v) <= 50 ? Number(v) : null);
+
+/** A row's quantity as the totals use it: a whole number from 1 to 50 (anything else counts as 1). */
 export const rowQty = (r: Pick<ItemRow, "quantity">) => Math.max(1, Math.min(50, parseInt(r.quantity, 10) || 1));
 
 export const padTo = (arr: string[], n: number) => Array.from({ length: n }, (_, i) => arr[i] ?? "");
+
+/** True when any box of the unit has been filled in. */
+export const unitHasData = (u: UnitRow) => Object.values(u).some((v) => v.trim() !== "");
+
+/** The unit list for a new quantity: rows are kept in order, extra rows are added blank, and surplus rows are dropped from the end. */
+export const resizeUnits = (units: UnitRow[], n: number): UnitRow[] =>
+  n <= units.length ? units.slice(0, n) : [...units, ...Array.from({ length: n - units.length }, newUnitRow)];
+
+/** How many units that hold typed details would be discarded by resizing to `n`. */
+export const unitsLostByResize = (units: UnitRow[], n: number): number => units.slice(n).filter(unitHasData).length;
 
 /** Total quantity of the order: the quantities of all rows added together. */
 export const totalQuantity = (rows: Pick<ItemRow, "quantity">[]) => rows.reduce((sum, r) => sum + rowQty(r), 0);
@@ -61,7 +80,7 @@ export function itemRowsProblem(rows: ItemRow[], firstProductId: string): string
     if (!isAmount(r.unitRate)) return `${label}: enter the unit rate (₹) - 0 or more, at most two decimals`;
     if (!isPercent(r.gstPercent)) return `${label}: enter the GST % - from 0 to 100, at most two decimals (type 0 for no GST)`;
   }
-  const upper = rows.flatMap((r) => padTo(r.serials, rowQty(r)).map((v) => v.trim().toUpperCase())).filter(Boolean);
+  const upper = rows.flatMap((r) => resizeUnits(r.units, rowQty(r)).map((u) => u.serial.trim().toUpperCase())).filter(Boolean);
   if (new Set(upper).size !== upper.length) return "The same serial number is entered twice";
   return null;
 }
@@ -81,23 +100,22 @@ export interface OrderItemPayload {
 export function toOrderItems(rows: ItemRow[], firstProductId: string): { first: OrderItemPayload; rest: OrderItemPayload[] } {
   const payloads = rows.map((r, idx): OrderItemPayload => {
     const n = rowQty(r);
-    // Typed equipment details: empty boxes are simply not saved.
-    const details = {
-      modelNo: r.model.trim() || undefined,
-      unitName: r.unitName.trim() || undefined,
-      dgSerialNo: r.dgSerial.trim() || undefined,
-      dgModelNo: r.dgModel.trim() || undefined,
-      dgMake: r.dgMake.trim() || undefined,
-    };
+    // One entry per physical unit, in table order: its serial and its own details (an empty box is simply not saved).
+    const units = resizeUnits(r.units, n);
     return {
       productId: idx === 0 ? firstProductId : r.productId,
       quantity: n,
       value: paiseToRupees(rowAmounts(r).base ?? BigInt(0)),
       unitRate: Number(r.unitRate),
       gstPercent: Number(r.gstPercent),
-      recdSerials: padTo(r.serials, n).map((v) => v.trim()),
-      // The API stores the details on each unit, so the row's one set is sent once per unit.
-      recdUnitDetails: Array.from({ length: n }, () => ({ ...details })),
+      recdSerials: units.map((u) => u.serial.trim()),
+      recdUnitDetails: units.map((u) => ({
+        unitName: u.unitName.trim() || undefined,
+        modelNo: u.model.trim() || undefined,
+        dgSerialNo: u.dgSerial.trim() || undefined,
+        dgModelNo: u.dgModel.trim() || undefined,
+        dgMake: u.dgMake.trim() || undefined,
+      })),
     };
   });
   return { first: payloads[0], rest: payloads.slice(1) };

@@ -6,16 +6,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createOrderSchema } from "@recd/shared";
-import { itemRowsProblem, newItemRow, padTo, rowQty, toOrderItems, totalBaseValue, totalGst, totalNet, totalQuantity, rowAmounts, type ItemRow } from "../src/lib/orderItems";
+import { itemRowsProblem, newItemRow, newUnitRow, padTo, parseQuantity, resizeUnits, rowQty, toOrderItems, totalBaseValue, totalGst, totalNet, totalQuantity, rowAmounts, unitHasData, unitsLostByResize, type ItemRow, type UnitRow } from "../src/lib/orderItems";
 
 const root = resolve(__dirname, "../../..");
 const read = (p: string) => readFileSync(resolve(root, p), "utf8").replace(/\r\n/g, "\n");
 const page = read("apps/admin-web/src/app/orders/page.tsx");
 const detail = read("apps/admin-web/src/app/orders/[id]/page.tsx");
 
-const row = (key: number, quantity: string, productId: string, serials: string[], over: Partial<ItemRow> = {}): ItemRow => ({
-  ...newItemRow(key), unitRate: "100", gstPercent: "18", quantity, productId, serials, ...over,
-});
+/** A test row: `serials` fill its unit lines (one line per unit of the quantity); `over` may carry item fields and, for every unit, unit fields. */
+const row = (key: number, quantity: string, productId: string, serials: string[], over: Partial<ItemRow> & Partial<UnitRow> = {}): ItemRow => {
+  const { model, dgMake, dgSerial, dgModel, ...item } = over;
+  const units = Array.from({ length: rowQty({ quantity }) }, (_, i) => ({ ...newUnitRow(), serial: serials[i] ?? "", ...(model !== undefined && { model }), ...(dgMake !== undefined && { dgMake }), ...(dgSerial !== undefined && { dgSerial }), ...(dgModel !== undefined && { dgModel }) }));
+  return { ...newItemRow(key), unitRate: "100", gstPercent: "18", quantity, productId, units, ...item };
+};
 // Three items with quantities 2, 1 and 3
 const example = () => [row(1, "2", "p1", ["A-1", "A-2"]), row(2, "1", "p2", ["B-1"]), row(3, "3", "p3", ["C-1", "C-2", "C-3"])];
 
@@ -109,25 +112,67 @@ test("New Order form: saving sends ONE request - row 1 as the order's own item a
   assert.match(page, /setItems\(\[newItemRow\(1\)\]\);/, "the form is reset to one empty row after saving");
 });
 
-test("New Order form: one equipment section per item whatever its quantity, with one serial box per unit", () => {
+test("New Order form: one unit table per item, one line per unit of THAT item's quantity, in the approved column order", () => {
   assert.match(page, /\{items\.map\(\(r, ri\) => \{/);
   assert.match(page, /data-testid=\{`order-item-section-\$\{ri\}`\}/);
-  assert.match(page, /\{padTo\(r\.serials, qty\)\.map\(\(serial, ui\) => \(/);
-  assert.equal(/unitBlocks|unit \$\{ui \+ 1\} of/.test(page), false, "no repeated unit-by-unit sections");
-  assert.equal((page.match(/>DG Serial No</g) ?? []).length, 1);
+  assert.match(page, /\{r\.units\.map\(\(u, ui\) => \(/, "the lines come from the item's own units, never from the order total");
+  const head = page.slice(page.indexOf("order-unit-table-"), page.indexOf("<tbody>", page.indexOf("order-unit-table-")));
+  const at = [">S.No<", ">KVA<", "cols.map(([, label])"].map((h) => head.indexOf(h));
+  assert.ok(at.every((i) => i > 0) && [...at].sort((a, b) => a - b).join() === at.join(), "S.No, KVA, then the six detail columns");
+  const cols = page.slice(page.indexOf("const cols = ["), page.indexOf("] as const;", page.indexOf("const cols = [")));
+  const labels = ["RECD Serial No.", "RECD Unit", "RECD Model No.", "DG Make", "DG Serial No.", "DG Model No."].map((l) => cols.indexOf(`"${l}"`));
+  assert.ok(labels.every((i) => i > 0) && [...labels].sort((a, b) => a - b).join() === labels.join(), "RECD Serial, RECD Unit, RECD Model, DG Make, DG Serial, DG Model");
+  assert.match(page, /className="overflow-x-auto"[\s\S]*min-w-\[980px\]/, "scrolls inside the card on narrow screens");
+  assert.match(page, /Number\(product\?\.capacityKva\)/, "KVA comes from the product's catalogue capacity");
+  assert.match(page, /kva > 0 \? kva\.toLocaleString\("en-IN"\) : "—"/, "no capacity shows a dash");
+  assert.equal(/capacityKva: /.test(page.slice(page.indexOf("api(\"/orders\", {"), page.indexOf("setOpen(false)"))), false, "the order request does not carry a second capacity");
 });
 
-test("an item's one set of details is saved on each of its units; items stay independent", () => {
-  const rows = [
-    row(1, "2", "p1", ["A-1", "A-2"], { model: " M1 ", unitName: "U1", dgSerial: "DS1", dgModel: "DM1", dgMake: "MK1" }),
-    row(2, "3", "p2", ["B-1", "B-2", "B-3"], { dgModel: "DM2" }),
-  ];
-  const { first, rest } = toOrderItems(rows, "p1");
-  const one = { modelNo: "M1", unitName: "U1", dgSerialNo: "DS1", dgModelNo: "DM1", dgMake: "MK1" };
-  assert.deepEqual(first.recdUnitDetails, [one, one]);
-  const two = { modelNo: undefined, unitName: undefined, dgSerialNo: undefined, dgModelNo: "DM2", dgMake: undefined };
+test("every unit is sent with ITS OWN serial and details, in line order; items stay independent", () => {
+  const a = row(1, "2", "p1", ["A-1", "A-2"]);
+  a.units[0] = { serial: " a-1 ", unitName: " Unit-A ", model: " M1 ", dgMake: "MK1", dgSerial: "DS1", dgModel: "DM1" };
+  a.units[1] = { ...newUnitRow(), dgModel: "DM-second" };
+  const b = row(2, "3", "p2", ["B-1", "", "B-3"], { dgModel: "DM2" });
+  const { first, rest } = toOrderItems([a, b], "p1");
+  assert.deepEqual(first.recdSerials, ["a-1", ""]);
+  assert.deepEqual(first.recdUnitDetails, [
+    { unitName: "Unit-A", modelNo: "M1", dgSerialNo: "DS1", dgModelNo: "DM1", dgMake: "MK1" },
+    { unitName: undefined, modelNo: undefined, dgSerialNo: undefined, dgModelNo: "DM-second", dgMake: undefined },
+  ]);
+  const two = { unitName: undefined, modelNo: undefined, dgSerialNo: undefined, dgModelNo: "DM2", dgMake: undefined };
   assert.deepEqual(rest[0].recdUnitDetails, [two, two, two]);
-  assert.deepEqual(rest[0].recdSerials, ["B-1", "B-2", "B-3"]);
+  assert.deepEqual(rest[0].recdSerials, ["B-1", "", "B-3"]);
+  assert.equal(rest[0].recdUnitDetails.length, rest[0].quantity, "one entry per unit of the quantity");
+});
+
+test("quantity drives the unit lines of its own item: rows are kept, added blank, or dropped from the end", () => {
+  assert.equal(parseQuantity("3"), 3);
+  for (const bad of ["", "0", "51", "2.5", "-1", "abc"]) assert.equal(parseQuantity(bad), null, bad);
+  const three = row(1, "3", "p1", ["A-1", "A-2", "A-3"]).units;
+  const five = resizeUnits(three, 5);
+  assert.equal(five.length, 5);
+  assert.deepEqual(five.slice(0, 3), three, "existing lines keep what was typed");
+  assert.deepEqual(five.slice(3), [newUnitRow(), newUnitRow()]);
+  assert.deepEqual(resizeUnits(five, 2), three.slice(0, 2));
+  assert.deepEqual(resizeUnits(three, 3), three);
+  // example from the brief: quantities 3, 2 and 1 give 3 + 2 + 1 = 6 physical units
+  const items = [row(1, "3", "p1", []), row(2, "2", "p2", []), row(3, "1", "p3", [])];
+  assert.deepEqual(items.map((i) => i.units.length), [3, 2, 1]);
+  assert.equal(items.reduce((n, i) => n + i.units.length, 0), 6);
+  assert.equal(totalQuantity(items), 6);
+});
+
+test("a quantity decrease only counts lines that hold typed details - those need confirmation", () => {
+  const units = [newUnitRow(), { ...newUnitRow(), serial: "A-2" }, newUnitRow(), { ...newUnitRow(), dgMake: "Cummins" }, { ...newUnitRow(), model: "   " }];
+  assert.equal(unitHasData(units[4]), false, "spaces are not data");
+  assert.equal(unitsLostByResize(units, 5), 0);
+  assert.equal(unitsLostByResize(units, 4), 0, "line 5 is empty");
+  assert.equal(unitsLostByResize(units, 3), 1, "line 4 has a DG make");
+  assert.equal(unitsLostByResize(units, 1), 2);
+  assert.match(page, /window\.confirm\(`Item \$\{idx \+ 1\}: reducing the quantity/, "the form asks before discarding");
+  assert.match(page, /if \(lost > 0 && !window\.confirm/, "and only when something would be lost");
+  assert.match(page, /n === null \? r\.units : resizeUnits\(r\.units, n\)/, "an empty or invalid quantity leaves the lines alone");
+  assert.match(page, /hasUnitData\(items\[idx\]\) && !window\.confirm\(`Remove item/, "removing an item with typed details also asks");
 });
 
 test("New Order form: eleven columns in the approved order; Qty, Unit Rate and GST % are inputs, the rest is calculated", () => {
@@ -137,7 +182,8 @@ test("New Order form: eleven columns in the approved order; Qty, Unit Rate and G
   assert.deepEqual([...heads].sort((a, b) => a - b), heads);
   const cells = ["order-item-code-", "order-item-product-", "order-item-qty-", "order-item-unit-rate-", "order-item-value-", "order-item-hsn-", "order-item-gst-percent-", "order-item-gst-amount-", "order-item-net-amount-", "order-item-remove-"].map((c) => table.indexOf(c));
   assert.deepEqual([...cells].sort((a, b) => a - b), cells, "row cells in the same order as the headers");
-  for (const field of ["quantity", "unitRate", "gstPercent"]) assert.ok(table.includes(`value={r.${field}} onChange={(e) => updateItem(r.key, { ${field}: e.target.value })}`), field);
+  for (const field of ["unitRate", "gstPercent"]) assert.ok(table.includes(`value={r.${field}} onChange={(e) => updateItem(r.key, { ${field}: e.target.value })}`), field);
+  assert.ok(table.includes("value={r.quantity} onChange={(e) => changeQuantity(r.key, e.target.value)}"), "the quantity box resizes that item's unit lines");
   assert.equal(/Whole order|form\.value|r\.value\b/.test(page), false, "no hand-typed amount box");
   assert.match(page, /unitRate: first\.unitRate,\s*gstPercent: first\.gstPercent,/);
   for (const t of ["Total Amount: {formatTotalAmount(totalBaseValue(items))}", "Total GST: {formatTotalAmount(totalGst(items))}", "Total Net Amount: {formatTotalAmount(totalNet(items))}"]) assert.ok(page.includes(t), t);
@@ -199,4 +245,19 @@ test("order detail page: every item row (quantity, item) and the total quantity"
   assert.match(detail, /<span className="label">Total Amount<\/span>\s*<span className="value font-semibold" data-testid="order-detail-total-base-value">/, "the details page labels the order total Total Amount");
   assert.equal(/>Total Base Value</.test(detail), false, "no Total Base Value label is left on the details page");
   assert.match(detail, /Customer PO/, "the PO number is still shown on the order");
+});
+
+test("RECD Unit is its own box and column: sent as unitName, never merged into the model", () => {
+  const u = { ...newUnitRow(), unitName: " Unit-X ", model: "MODEL-9" };
+  const item = { ...newItemRow(1), productId: "p1", unitRate: "10", gstPercent: "5", units: [u] };
+  const d = toOrderItems([item], "p1").first.recdUnitDetails[0];
+  assert.equal(d.unitName, "Unit-X");
+  assert.equal(d.modelNo, "MODEL-9");
+  assert.equal(unitHasData({ ...newUnitRow(), unitName: "x" }), true, "typing only a RECD Unit counts as entered data (the shrink confirmation protects it)");
+  const details = readFileSync(new URL("../src/app/orders/[id]/page.tsx", import.meta.url), "utf8");
+  assert.match(details, /data-testid="order-unit-name">\{u\.recdUnitName \|\| "—"\}/);
+  assert.match(details, /data-testid="order-unit-model">\{u\.recdModelNo \|\| "—"\}/);
+  assert.equal(details.includes("Unit: {u.recdUnitName}"), false, "no longer folded into the model cell");
+  const head = details.slice(details.indexOf(">RECD Serial No.<"), details.indexOf(">DG Make<"));
+  assert.ok(head.indexOf(">RECD Unit<") > 0 && head.indexOf(">RECD Unit<") < head.indexOf(">RECD Model No.<"), "RECD Unit sits between RECD Serial No. and RECD Model No.");
 });

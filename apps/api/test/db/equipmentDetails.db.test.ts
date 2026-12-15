@@ -201,6 +201,74 @@ describe("equipment details (New Order form -> Service Report form) against the 
     assert.equal((await order(custA, { recdSerials: [""] })).status, 201, "a second pending unit is not a duplicate");
   });
 
+  test("a unit line for every physical unit: items of 3, 2 and 1 units save 6 separate units, each with its own details, under the right item", async () => {
+    const unit = (tag: string, i: number) => ({ modelNo: `${tag}-M${i}`, dgMake: `${tag}-MK${i}`, dgSerialNo: `${tag}-DS${i}`, dgModelNo: `${tag}-DM${i}` });
+    const [a, b, c] = [["A1", "A2", "A3"].map(sn), ["B1", "B2"].map(sn), [sn("C1")]];
+    const r = await order(custA, {
+      quantity: 3, recdSerials: a, recdUnitDetails: [0, 1, 2].map((i) => unit("A", i)),
+      extraItems: [
+        { productId, quantity: 2, recdSerials: [b[0], ""], recdUnitDetails: [unit("B", 0), { modelNo: "B-only-model" }] },
+        { productId, quantity: 1, recdSerials: c, recdUnitDetails: [unit("C", 0)] },
+      ],
+    });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    const units = await unitsOf(r.body.id);
+    const rows = await prisma.orderLineItem.findMany({ where: { orderId: r.body.id }, orderBy: { createdAt: "asc" } });
+    assert.equal(units.length, 6);
+    const line = (lineItemId: string | null) => units.filter((u: any) => u.lineItemId === lineItemId).sort((x: any, y: any) => String(x.recdModelNo).localeCompare(String(y.recdModelNo)));
+    const shape = (u: any) => [u.serialNo, u.recdModelNo, u.dgMake, u.dgSerialNo, u.dgModelNo];
+    assert.deepEqual(line(null).map(shape), [0, 1, 2].map((i) => [a[i], `A-M${i}`, `A-MK${i}`, `A-DS${i}`, `A-DM${i}`]), "item 1: three units, each with its own values");
+    assert.deepEqual(line(rows[0].id).map(shape), [[b[0], "B-M0", "B-MK0", "B-DS0", "B-DM0"], [null, "B-only-model", null, null, null]], "item 2: two units; the blank serial is pending, the partial line keeps what was typed");
+    assert.deepEqual(line(rows[1].id).map(shape), [[c[0], "C-M0", "C-MK0", "C-DS0", "C-DM0"]], "item 3: one unit");
+    // what the order page shows for the same order: the units of each item, grouped by line item
+    const detail = await call(mgmt, "GET", `/orders/${r.body.id}`);
+    assert.equal(detail.status, 200);
+    assert.deepEqual([null, ...rows.map((x: any) => x.id)].map((id) => detail.body.units.filter((u: any) => u.lineItemId === id).length), [3, 2, 1]);
+  });
+
+  test("RECD Unit is stored in its own column, apart from RECD Model No; item and unit order are exactly as entered and survive a re-read", async () => {
+    const ser = (n: number) => Array.from({ length: n }, (_, i) => sn(`ORD${n}${i}`));
+    const [a, b, c, d] = [ser(3), ser(2), ser(1), ser(4)];
+    const r = await order(custA, {
+      quantity: 3, recdSerials: a, recdUnitDetails: [0, 1, 2].map((i) => ({ unitName: `UN-A${i}`, modelNo: `MD-A${i}` })),
+      extraItems: [
+        { productId, quantity: 2, recdSerials: b, recdUnitDetails: [{ unitName: "UN-B0" }, { modelNo: "MD-B1" }] },
+        { productId, quantity: 1, recdSerials: c, recdUnitDetails: [{ unitName: "UN-C0", modelNo: "MD-C0" }] },
+        { productId, quantity: 4, recdSerials: d },
+      ],
+    });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    for (let pass = 0; pass < 3; pass++) {
+      const detail = await call(mgmt, "GET", `/orders/${r.body.id}`);
+      assert.equal(detail.status, 200);
+      const items: (string | null)[] = [null, ...detail.body.lineItems.map((x: any) => x.id)];
+      assert.deepEqual(detail.body.lineItems.map((x: any) => x.quantity), [2, 1, 4], "items keep the order they were entered in");
+      const rows = items.map((id) => detail.body.units.filter((u: any) => u.lineItemId === id).map((u: any) => [u.serialNo, u.recdUnitName, u.recdModelNo]));
+      assert.deepEqual(rows, [
+        [0, 1, 2].map((i) => [a[i], `UN-A${i}`, `MD-A${i}`]),
+        [[b[0], "UN-B0", null], [b[1], null, "MD-B1"]],
+        [[c[0], "UN-C0", "MD-C0"]],
+        [0, 1, 2, 3].map((i) => [d[i], null, null]),
+      ], "units are in entered order inside their own item, with RECD Unit and RECD Model No kept apart");
+    }
+  });
+
+  test("the server, not the form, fixes the unit count: 2 or 4 entries for a quantity of 3 are refused and nothing is saved", async () => {
+    const before = await prisma.order.count({ where: { customerId: custA.id } });
+    const sx = (n: number) => Array.from({ length: n }, (_, i) => sn(`CNT${n}${i}`));
+    const bad = [
+      ["two serials for 3 units", { quantity: 3, recdSerials: sx(2) }],
+      ["four serials for 3 units", { quantity: 3, recdSerials: sx(4) }],
+      ["two detail lines for 3 units", { quantity: 3, recdSerials: ["", "", ""], recdUnitDetails: [{}, {}] }],
+      ["four detail lines for 3 units", { quantity: 3, recdSerials: ["", "", ""], recdUnitDetails: [{}, {}, {}, {}] }],
+      ["an extra item with the wrong count", { quantity: 1, recdSerials: [""], extraItems: [{ productId, quantity: 3, recdSerials: ["", ""], recdUnitDetails: [{}, {}, {}] }] }],
+    ] as const;
+    for (const [name, body] of bad) assert.equal((await order(custA, body as any)).status, 400, name);
+    assert.equal(await prisma.order.count({ where: { customerId: custA.id } }), before, "nothing was created");
+    const dup = sn("TWICE");
+    assert.equal((await order(custA, { quantity: 2, recdSerials: [dup, dup.toLowerCase()] })).status, 400, "the same serial on two unit lines is refused");
+  });
+
   test("bad input is refused and creates nothing: wrong number of per-unit details, too-long text, a duplicate serial", async () => {
     const before = await prisma.order.count({ where: { customerId: custA.id } });
     assert.equal((await order(custA, { quantity: 2, recdSerials: [sn("X1"), sn("X2")], recdUnitDetails: [{ modelNo: "only one" }] })).status, 400);

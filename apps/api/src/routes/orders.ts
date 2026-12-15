@@ -18,7 +18,7 @@ ordersRouter.get("/", requirePermission(PERMISSION_KEY.MANAGE_ORDERS), async (re
   const where = req.auth!.customerId ? { customerId: req.auth!.customerId } : {};
   const orders = await prisma.order.findMany({
     where,
-    include: { customer: true, product: true, site: { include: { currentStage: true } }, lineItems: { include: { product: true } }, units: { select: { id: true, serialNo: true } } },
+    include: { customer: true, product: true, site: { include: { currentStage: true } }, lineItems: { include: { product: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }, units: { select: { id: true, serialNo: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
     orderBy: { createdAt: "desc" },
   });
   res.json(orders);
@@ -33,8 +33,8 @@ ordersRouter.get("/:id", requirePermission(PERMISSION_KEY.MANAGE_ORDERS), async 
       product: true,
       salesEngineer: { select: { id: true, name: true } },
       site: { include: SITE_PEOPLE_INCLUDE },
-      lineItems: { include: { product: true }, orderBy: { createdAt: "asc" } },
-      units: { include: { product: { select: { id: true, name: true, model: true } } }, orderBy: { createdAt: "asc" } },
+      lineItems: { include: { product: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+      units: { include: { product: { select: { id: true, name: true, model: true } } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
     },
   });
   if (!order) return res.status(404).json({ error: "Order not found" });

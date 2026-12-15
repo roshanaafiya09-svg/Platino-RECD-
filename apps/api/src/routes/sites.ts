@@ -55,7 +55,7 @@ sitesRouter.get("/", requirePermission(PERMISSION_KEY.VIEW_SITE_STATUS), async (
   const sites = await prisma.site.findMany({
     where,
     include: {
-      order: { select: { ...SITE_ORDER_WITH_REFS_SELECT, lineItems: { select: SITE_LINE_ITEM_SELECT } } },
+      order: { select: { ...SITE_ORDER_WITH_REFS_SELECT, lineItems: { select: SITE_LINE_ITEM_SELECT, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } },
       ...SITE_PEOPLE_INCLUDE,
       stageEvents: { orderBy: { createdAt: "desc" }, take: 1, include: { statusOption: true } },
       // The serial(s) printed on this site's RECD(s), for list screens (mobile). Same rows the by-id endpoint returns, narrowed to what a list shows.
@@ -73,7 +73,7 @@ sitesRouter.get("/:id", requirePermission(PERMISSION_KEY.VIEW_SITE_STATUS), asyn
   const detail = await prisma.site.findUnique({
     where: { id: siteId },
     include: {
-      order: { select: { ...SITE_ORDER_WITH_REFS_SELECT, lineItems: { select: SITE_LINE_ITEM_SELECT, orderBy: { createdAt: "asc" } } } },
+      order: { select: { ...SITE_ORDER_WITH_REFS_SELECT, lineItems: { select: SITE_LINE_ITEM_SELECT, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } },
       ...SITE_PEOPLE_INCLUDE,
       stageEvents: {
         include: { stageDefinition: true, statusOption: true, createdBy: { select: STAFF_REF_SELECT } },
