@@ -1,7 +1,7 @@
 // createOrderSchema with several item rows (extraItems) under one order / PO: the rules the API enforces before anything is saved.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createOrderSchema } from "../src";
+import { createOrderSchema, MAX_ORDER_ITEM_QUANTITY } from "../src";
 
 const single = { customerId: "c", productId: "p1", quantity: 2, poNumber: "PO-1", recdSerials: ["AAA-1", "AAA-2"] };
 const example = {
@@ -64,4 +64,16 @@ test("per-unit RECD details must cover every unit of the row (or be omitted); at
   const many = (n: number) => Array.from({ length: n }, (_, i) => ({ productId: "p2", quantity: 1, recdSerials: [`ROW-${i}X`] }));
   assert.ok(createOrderSchema.safeParse({ ...single, extraItems: many(30) }).success);
   assert.equal(createOrderSchema.safeParse({ ...single, extraItems: many(31) }).success, false);
+});
+
+test("the first item holds 1 to 50 whole units, the same limit as every extra item", () => {
+  const withQty = (quantity: number) => ({ ...single, quantity, recdSerials: Array(Math.max(0, Math.trunc(quantity) || 0)).fill("") });
+  assert.equal(MAX_ORDER_ITEM_QUANTITY, 50);
+  for (const ok of [1, 2, 50]) assert.ok(createOrderSchema.safeParse(withQty(ok)).success, `quantity ${ok}`);
+  for (const bad of [51, 100, 0, -1, 2.5]) assert.equal(createOrderSchema.safeParse(withQty(bad)).success, false, `quantity ${bad}`);
+  assert.equal(createOrderSchema.safeParse({ ...single, quantity: "3" }).success, false, "text is not a quantity");
+  assert.equal(createOrderSchema.safeParse({ ...single, quantity: null }).success, false);
+  const extra = (quantity: number) => ({ ...single, extraItems: [{ productId: "p2", quantity, recdSerials: Array(quantity).fill("") }] });
+  assert.ok(createOrderSchema.safeParse(extra(50)).success);
+  assert.equal(createOrderSchema.safeParse(extra(51)).success, false, "an extra item is still capped at 50");
 });

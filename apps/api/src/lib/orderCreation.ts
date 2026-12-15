@@ -1,5 +1,5 @@
 import { Prisma } from "@prisma/client";
-import { canOverrideDuplicatePo, PO_DUPLICATE_OVERRIDE_ROLE_KEYS, STAGE_KEY } from "@recd/shared";
+import { canOverrideDuplicatePo, MAX_ORDER_ITEM_QUANTITY, PO_DUPLICATE_OVERRIDE_ROLE_KEYS, STAGE_KEY } from "@recd/shared";
 import { prisma } from "./prisma";
 import { isOrderNumberConflict } from "./uniqueViolations";
 import { rowValue, totalBaseValue } from "./orderValues";
@@ -168,6 +168,12 @@ export interface NewOrderInput {
 export async function createNewOrder(input: NewOrderInput) {
   const poNumber = input.poNumber.trim();
   if (!poNumber) throw new OrderCreationError(400, "PO number is required");
+  // Every item row holds 1-50 whole units, whoever the caller is (the form, the API or the assistant). Checked before anything is written.
+  for (const quantity of [input.quantity, ...(input.extraItems ?? []).map((i) => i.quantity)]) {
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ORDER_ITEM_QUANTITY) {
+      throw new OrderCreationError(400, `Each item must have a whole quantity from 1 to ${MAX_ORDER_ITEM_QUANTITY}`);
+    }
+  }
   await assertOrderReferences(prisma, input.customerId, [input.productId, ...(input.extraItems ?? []).map((i) => i.productId)]);
 
   // A rated row's value is always quantity x unit rate, whatever the caller sent.

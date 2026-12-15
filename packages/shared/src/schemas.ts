@@ -127,6 +127,9 @@ const itemCapacityKva = z.number().positive("Capacity must be more than 0").max(
 /** The largest money amount the database columns hold (Decimal(12,2)). */
 export const MAX_ORDER_VALUE = 9999999999.99;
 
+/** Most units one item row of a New Order may hold (the New Order form allows the same 1-50). */
+export const MAX_ORDER_ITEM_QUANTITY = 50;
+
 /** Value (Rs) of one item row - the total for the whole row, not per unit. At most two decimals. */
 const itemValueAmount = z
   .number()
@@ -162,7 +165,7 @@ function checkRatePair(v: { quantity: number; unitRate?: number; gstPercent?: nu
 /** One additional item row of a new order (the first item is the order's own productId / quantity / recdSerials). */
 export const newOrderItemSchema = z.object({
   productId: z.string().min(1),
-  quantity: z.number().int().positive().max(50),
+  quantity: z.number().int().positive().max(MAX_ORDER_ITEM_QUANTITY),
   capacityKva: itemCapacityKva,
   /** Total value of this row. */
   value: itemValueAmount.optional(),
@@ -185,7 +188,7 @@ export const newOrderItemSchema = z.object({
 export const createOrderSchema = z.object({
   customerId: z.string(),
   productId: z.string(),
-  quantity: z.number().int().positive(),
+  quantity: z.number().int().positive().max(MAX_ORDER_ITEM_QUANTITY),
   // Optional: a sales-created order should still set these, but they're nullable on the
   // model to support operational orders created without commercial figures yet (e.g. a
   // site added before pricing is finalized).

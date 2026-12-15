@@ -253,6 +253,26 @@ describe("equipment details (New Order form -> Service Report form) against the 
     }
   });
 
+  test("an item holds 1 to 50 units: 1 and 50 are saved, 51 (first or extra item), 0, negative, decimal and text are refused with nothing written", async () => {
+    const tables = async () => JSON.stringify(await Promise.all([prisma.order.count(), prisma.site.count(), prisma.orderLineItem.count(), prisma.recdUnit.count()]));
+    const blanks = (n: number) => Array.from({ length: Math.max(0, Math.trunc(n) || 0) }, () => "");
+    const [okOne, okFifty] = [await order(custA, { quantity: 1, recdSerials: [""] }), await order(custA, { quantity: 50, recdSerials: blanks(50) })];
+    assert.equal(okOne.status, 201, "quantity 1");
+    assert.equal(okFifty.status, 201, "quantity 50");
+    assert.equal((await unitsOf(okFifty.body.id)).length, 50);
+    const before = await tables();
+    const bad: [string, any][] = [
+      ["51 on the first item", { quantity: 51, recdSerials: blanks(51) }],
+      ["51 on an extra item", { quantity: 1, recdSerials: [""], extraItems: [{ productId, quantity: 51, recdSerials: blanks(51) }] }],
+      ["zero", { quantity: 0, recdSerials: [] }],
+      ["negative", { quantity: -1, recdSerials: [] }],
+      ["decimal", { quantity: 2.5, recdSerials: ["", ""] }],
+      ["text", { quantity: "3", recdSerials: ["", "", ""] }],
+    ];
+    for (const [name, body] of bad) assert.equal((await order(custA, body)).status, 400, name);
+    assert.equal(await tables(), before, "no order, site, line item or unit was created by any refused request");
+  });
+
   test("the server, not the form, fixes the unit count: 2 or 4 entries for a quantity of 3 are refused and nothing is saved", async () => {
     const before = await prisma.order.count({ where: { customerId: custA.id } });
     const sx = (n: number) => Array.from({ length: n }, (_, i) => sn(`CNT${n}${i}`));
