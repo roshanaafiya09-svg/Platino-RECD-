@@ -318,18 +318,20 @@ export default function OrderDetailPage() {
           Every physical RECD has its own unique serial number. Service tickets, reports, AMC and warranty are tracked against it.
         </p>
         {order.units.length === 0 && <p className="text-sm text-gray-400">No units recorded.</p>}
-        {unitGroups.filter((g) => g.units.length > 0).map((g, gi) => {
+        {/* Every item is listed, so an item that has no unit records (an older order) still shows its heading and quantity instead of vanishing. */}
+        {unitGroups.map((g, gi) => {
           const kva = Number(g.product.capacityKva);
           return (
             <div key={g.id} className="space-y-2" data-testid={`order-unit-group-${gi}`}>
               <p className="text-xs font-semibold uppercase tracking-wide text-gray-600">
-                Item {unitGroups.indexOf(g) + 1}
+                Item {gi + 1}
                 <span className="ml-2 font-normal normal-case tracking-normal text-gray-500">{g.product.name} ({g.product.model}) · quantity {g.quantity}</span>
               </p>
-              {g.units.length !== g.quantity && (
+              {g.units.length === 0 && <p className="text-xs text-gray-500" data-testid="order-unit-group-empty">No unit records are saved for this item (quantity {g.quantity}).</p>}
+              {g.units.length > 0 && g.units.length !== g.quantity && (
                 <p className="text-xs text-gray-500">{g.units.length} unit record{g.units.length === 1 ? "" : "s"} saved for a quantity of {g.quantity}.</p>
               )}
-              <div className="overflow-x-auto">
+              {g.units.length > 0 && <div className="overflow-x-auto">
                 <table className="w-full min-w-[940px] border-collapse text-xs">
                   <thead>
                     <tr className="bg-gray-50 text-left text-gray-500">
@@ -386,7 +388,7 @@ export default function OrderDetailPage() {
                     })}
                   </tbody>
                 </table>
-              </div>
+              </div>}
             </div>
           );
         })}

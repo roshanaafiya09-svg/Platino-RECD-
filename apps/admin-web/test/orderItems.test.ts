@@ -261,3 +261,19 @@ test("RECD Unit is its own box and column: sent as unitName, never merged into t
   const head = details.slice(details.indexOf(">RECD Serial No.<"), details.indexOf(">DG Make<"));
   assert.ok(head.indexOf(">RECD Unit<") > 0 && head.indexOf(">RECD Unit<") < head.indexOf(">RECD Model No.<"), "RECD Unit sits between RECD Serial No. and RECD Model No.");
 });
+
+test("Order Details: one table per item in the approved column order, grouped by the item relationship (never by product), every item listed", () => {
+  const details = readFileSync(new URL("../src/app/orders/[id]/page.tsx", import.meta.url), "utf8");
+  const head = details.slice(details.indexOf("<thead>", details.indexOf("order-unit-group-")), details.indexOf("</thead>", details.indexOf("order-unit-group-")));
+  const cols = ["S.No", "KVA", "RECD Serial No.", "RECD Unit", "RECD Model No.", "DG Make", "DG Serial No.", "DG Model No."].map((c) => head.indexOf(`>${c}<`));
+  assert.ok(cols.every((i) => i > 0) && [...cols].sort((a, b) => a - b).join() === cols.join(), "S.No, KVA, RECD Serial, RECD Unit, RECD Model, DG Make, DG Serial, DG Model");
+  assert.match(details, /units: order\.units\.filter\(\(u\) => !u\.lineItemId\)/, "item 1 = the units with no line item");
+  assert.match(details, /units: order\.units\.filter\(\(u\) => u\.lineItemId === li\.id\)/, "later items = their own line item id");
+  const grouping = details.slice(details.indexOf("const unitGroups = ["), details.indexOf("];", details.indexOf("const unitGroups = [")));
+  assert.equal(/productId|product\.id|product\.name|product\.model/.test(grouping.replace(/product: (order|li)\.product/g, "")), false, "never grouped by product");
+  assert.equal(details.includes("filter((g) => g.units.length > 0)"), false, "an item with no unit records is still listed");
+  assert.match(details, /data-testid="order-unit-group-empty"/);
+  assert.match(details, /Item \{gi \+ 1\}/);
+  assert.match(details, /Number\(g\.product\.capacityKva\)/, "KVA from the item's product capacity");
+  assert.match(details, /overflow-x-auto/, "scrolls inside the card on narrow screens");
+});
