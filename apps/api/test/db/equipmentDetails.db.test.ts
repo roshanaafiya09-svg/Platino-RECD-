@@ -409,11 +409,11 @@ describe("equipment details (New Order form -> Service Report form) against the 
     const rep2 = await signedReport(custA, second);
     const d1 = (await call(mgmt, "GET", `/service-reports/${rep1}`)).body;
     const d2 = (await call(mgmt, "GET", `/service-reports/${rep2}`)).body;
-    assert.deepEqual(d1.equipment, { recdUnit: "PDF-UNIT-ONE", recdModelNo: "PDF-MODEL-ONE", recdSerialNo: s1, dgMake: "PDF-DGMAKE", dgModelNo: "PDF-DGMODEL", dgSerialNo: "PDF-DGSN" });
-    assert.deepEqual(d2.equipment, { recdUnit: "PDF-UNIT-TWO", recdModelNo: "PDF-MODEL-TWO", recdSerialNo: s2, dgMake: "PDF-DGMAKE", dgModelNo: "PDF-DGMODEL", dgSerialNo: "PDF-DGSN" });
+    assert.deepEqual(d1.equipment, { kva: null, recdModelNo: "PDF-MODEL-ONE", recdSerialNo: s1, dgMake: "PDF-DGMAKE", dgModelNo: "PDF-DGMODEL", dgSerialNo: "PDF-DGSN" });
+    assert.deepEqual(d2.equipment, { kva: null, recdModelNo: "PDF-MODEL-TWO", recdSerialNo: s2, dgMake: "PDF-DGMAKE", dgModelNo: "PDF-DGMODEL", dgSerialNo: "PDF-DGSN" });
     const t1 = await pdfText(rep1), t2 = await pdfText(rep2);
-    for (const line of ["RECD Unit: PDF-UNIT-ONE", "RECD Model No: PDF-MODEL-ONE", `RECD Serial No: ${s1}`, "DG Make: PDF-DGMAKE", "DG Model No: PDF-DGMODEL", "DG Serial No: PDF-DGSN"]) assert.ok(t1.includes(line), `PDF 1 has "${line}"`);
-    for (const line of ["RECD Unit: PDF-UNIT-TWO", "RECD Model No: PDF-MODEL-TWO", `RECD Serial No: ${s2}`]) assert.ok(t2.includes(line), `PDF 2 has "${line}"`);
+    for (const line of ["KVA: Not recorded", "RECD Model No: PDF-MODEL-ONE", `RECD Serial No: ${s1}`, "DG Make: PDF-DGMAKE", "DG Model No: PDF-DGMODEL", "DG Serial No: PDF-DGSN"]) assert.ok(t1.includes(line), `PDF 1 has "${line}"`);
+    for (const line of ["KVA: Not recorded", "RECD Model No: PDF-MODEL-TWO", `RECD Serial No: ${s2}`]) assert.ok(t2.includes(line), `PDF 2 has "${line}"`);
     assert.ok(!t1.includes("PDF-UNIT-TWO") && !t1.includes("PDF-MODEL-TWO") && !t1.includes(s2), "report 1 never shows unit 2's RECD details");
     assert.ok(!t2.includes("PDF-UNIT-ONE") && !t2.includes("PDF-MODEL-ONE") && !t2.includes(s1), "report 2 never shows unit 1's RECD details");
   });
@@ -426,12 +426,12 @@ describe("equipment details (New Order form -> Service Report form) against the 
     const rep = await signedReport(custB, unit);
     assert.equal((await call(mgmt, "GET", `/service-reports/${rep}`)).body.equipment, null);
     const text = await pdfText(rep);
-    for (const absent of ["RECD Unit:", "RECD Model No:", "RECD Serial No:", "DG Make:", "DG Model No:", "DG Serial No:"]) assert.ok(!text.includes(absent), `no "${absent}" row on an older report`);
+    for (const absent of ["KVA:", "RECD Unit:", "RECD Model No:", "RECD Serial No:", "DG Make:", "DG Model No:", "DG Serial No:"]) assert.ok(!text.includes(absent), `no "${absent}" row on an older report`);
     assert.ok(text.includes(`RECD serial number: ${serial}`), "the existing serial row is unchanged");
   });
 
   // ---- DG details PER UNIT (every unit has its own RECD and DG details) ----
-  const six = (e: any) => [e.recdUnit, e.recdModelNo, e.recdSerialNo, e.dgMake, e.dgModelNo, e.dgSerialNo];
+  const six = (e: any) => [e.kva ?? null, e.recdModelNo, e.recdSerialNo, e.dgMake, e.dgModelNo, e.dgSerialNo];
 
   test("migration: the three per-unit DG columns exist on RecdUnit, nullable text (additive)", async () => {
     const cols: Array<{ column_name: string; is_nullable: string; data_type: string }> = await prisma.$queryRaw`
@@ -487,7 +487,7 @@ describe("equipment details (New Order form -> Service Report form) against the 
     const legacy = await order(custB, { recdSerials: [s1], recdUnitDetails: [{ modelNo: "LG-RM", unitName: "LG-RU" }], dgSerialNo: "LG-SITE-DGS", dgModel: "LG-SITE-DGM", dgMake: "LG-SITE-MAKE" });
     assert.equal(legacy.status, 201, JSON.stringify(legacy.body));
     const e = (await options(custB)).find((u) => u.serialNo === s1).equipment;
-    assert.deepEqual(six(e), ["LG-RU", "LG-RM", s1, "LG-SITE-MAKE", "LG-SITE-DGM", "LG-SITE-DGS"], "the site's single DG values are used for the unit");
+    assert.deepEqual(six(e), [null, "LG-RM", s1, "LG-SITE-MAKE", "LG-SITE-DGM", "LG-SITE-DGS"], "the site's single DG values are used for the unit");
     const [unit] = await unitsOf(legacy.body.id);
     await prisma.recdUnit.update({ where: { id: unit.id }, data: { dgMake: "LG-OWN-MAKE" } });
     const e2 = (await options(custB)).find((u) => u.serialNo === s1).equipment;
@@ -506,11 +506,11 @@ describe("equipment details (New Order form -> Service Report form) against the 
     const u1 = units.find((u: any) => u.serialNo === s1), u2 = units.find((u: any) => u.serialNo === s2);
     const rep1 = await signedReport(custA, u1), rep2 = await signedReport(custA, u2);
     const d1 = (await call(mgmt, "GET", `/service-reports/${rep1}`)).body.equipment, d2 = (await call(mgmt, "GET", `/service-reports/${rep2}`)).body.equipment;
-    assert.deepEqual(six(d1), ["RD-RU-1", "RD-RM-1", s1, "RD-MAKE-1", "RD-DGM-1", "RD-DGS-1"]);
-    assert.deepEqual(six(d2), ["RD-RU-2", "RD-RM-2", s2, "RD-MAKE-2", "RD-DGM-2", "RD-DGS-2"]);
+    assert.deepEqual(six(d1), [null, "RD-RM-1", s1, "RD-MAKE-1", "RD-DGM-1", "RD-DGS-1"]);
+    assert.deepEqual(six(d2), [null, "RD-RM-2", s2, "RD-MAKE-2", "RD-DGM-2", "RD-DGS-2"]);
     const t1 = await pdfText(rep1), t2 = await pdfText(rep2);
-    for (const line of ["DG Make: RD-MAKE-1", "DG Model No: RD-DGM-1", "DG Serial No: RD-DGS-1", "RECD Unit: RD-RU-1"]) assert.ok(t1.includes(line), line);
-    for (const line of ["DG Make: RD-MAKE-2", "DG Model No: RD-DGM-2", "DG Serial No: RD-DGS-2", "RECD Unit: RD-RU-2"]) assert.ok(t2.includes(line), line);
+    for (const line of ["DG Make: RD-MAKE-1", "DG Model No: RD-DGM-1", "DG Serial No: RD-DGS-1", "KVA: Not recorded"]) assert.ok(t1.includes(line), line);
+    for (const line of ["DG Make: RD-MAKE-2", "DG Model No: RD-DGM-2", "DG Serial No: RD-DGS-2", "KVA: Not recorded"]) assert.ok(t2.includes(line), line);
     assert.ok(!t1.includes("RD-MAKE-2") && !t1.includes("RD-DGS-2") && !t2.includes("RD-MAKE-1") && !t2.includes("RD-DGS-1"), "no DG value crosses between the two reports");
   });
 

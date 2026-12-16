@@ -13,7 +13,7 @@ const unitB = { recdModelNo: "R-200", recdUnitName: "RECD B", dgSerialNo: "B-SN"
 test("unit DG values take priority over different site values", () => {
   assert.equal(effectiveDgModel(unitA, site), "A-Model");
   assert.deepEqual(reportEquipment({ serialNo: "S1", unit: unitA, site }), {
-    recdUnit: "RECD A", recdModelNo: "R-100", recdSerialNo: "S1", dgMake: "A-Make", dgModelNo: "A-Model", dgSerialNo: "A-SN",
+    kva: null, recdModelNo: "R-100", recdSerialNo: "S1", dgMake: "A-Make", dgModelNo: "A-Model", dgSerialNo: "A-SN",
   });
 });
 
@@ -32,6 +32,14 @@ test("two units of the same site are independent", () => {
   // a unit with only some values keeps just its own and never takes a sibling's
   const partial = reportEquipment({ serialNo: "S3", unit: { recdModelNo: "R-3", recdUnitName: null, dgModelNo: "C-Model" }, site: null })!;
   assert.deepEqual([partial.dgMake, partial.dgModelNo, partial.dgSerialNo], [null, "C-Model", null]);
+});
+
+test("KVA: the item's capacity first, then the unit's order row, then the site's DG capacity", () => {
+  const kva = (product: number | null, row: number | null, dg: number | null) =>
+    reportEquipment({ serialNo: "S1", unit: { ...unitA, product: { capacityKva: product }, lineItem: null, order: { capacityKva: row } }, site: { ...site, dgCapacityKva: dg } })!.kva;
+  assert.deepEqual([kva(250, 82.5, 125), kva(null, 82.5, 125), kva(null, null, 125), kva(null, null, null)], ["250", "82.5", "125", null]);
+  // a unit of an additional item row takes that row's capacity, not the first row's
+  assert.equal(reportEquipment({ serialNo: "S1", unit: { ...unitA, lineItem: { capacityKva: 100 }, order: { capacityKva: 82.5 } }, site })!.kva, "100");
 });
 
 test("no unit and no site value: nothing is invented", () => {

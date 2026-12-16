@@ -36,7 +36,7 @@ interface ReportDetail {
   site: { name: string | null; address: string | null; dgModel: string | null; dgCapacityKva: string | number | null } | null;
   unit: { serialNo: string | null; model: string | null } | null;
   /** The six equipment details of the report's selected unit and site; null for older reports (nothing is shown). */
-  equipment: { recdUnit: string | null; recdModelNo: string | null; recdSerialNo: string | null; dgMake: string | null; dgModelNo: string | null; dgSerialNo: string | null } | null;
+  equipment: { kva: string | null; recdModelNo: string | null; recdSerialNo: string | null; dgMake: string | null; dgModelNo: string | null; dgSerialNo: string | null } | null;
   permissions: { canEdit: boolean; canSubmit: boolean; canReopen: boolean; canCollectSignature: boolean };
 }
 
@@ -216,7 +216,7 @@ export default function ServiceReportPage() {
             <dd>
               <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
                 {([
-                  ["RECD Unit", report.equipment.recdUnit, "DG Make", report.equipment.dgMake],
+                  ["KVA", report.equipment.kva, "DG Make", report.equipment.dgMake],
                   ["RECD Model No", report.equipment.recdModelNo, "DG Model No", report.equipment.dgModelNo],
                   ["RECD Serial No", report.equipment.recdSerialNo, "DG Serial No", report.equipment.dgSerialNo],
                 ] as const).map(([lk, lv, rk, rv]) => (

@@ -74,7 +74,7 @@ test("saved Service Report detail page: the six details in a RECD | DG grid, sho
   const detail = read("apps/admin-web/src/app/service-reports/[id]/page.tsx");
   assert.match(detail, /\{report\.equipment && \(/, "no block at all for an older report (equipment is null)");
   const block = detail.slice(detail.indexOf('data-testid="report-equipment"'), detail.indexOf("Service visit date</dt>"));
-  const order = ['"RECD Unit"', '"DG Make"', '"RECD Model No"', '"DG Model No"', '"RECD Serial No"', '"DG Serial No"'].map((l) => block.indexOf(l));
+  const order = ['"KVA"', '"DG Make"', '"RECD Model No"', '"DG Model No"', '"RECD Serial No"', '"DG Serial No"'].map((l) => block.indexOf(l));
   assert.ok(order.every((i) => i > 0));
   assert.deepEqual([...order].sort((a, b) => a - b), order);
   assert.match(block, /sm:grid-cols-2/);

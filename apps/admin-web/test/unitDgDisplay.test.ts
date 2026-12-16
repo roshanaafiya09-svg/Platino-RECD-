@@ -53,7 +53,7 @@ test("the customer signing page shows the same six equipment details, with the s
   const sign = read("apps/admin-web/src/app/service-reports/[id]/sign/page.tsx");
   const detail = read("apps/admin-web/src/app/service-reports/[id]/page.tsx");
   const rows = (src: string) =>
-    [...src.matchAll(/\["(RECD Unit|RECD Model No|RECD Serial No)", report\.equipment\.(\w+), "(DG Make|DG Model No|DG Serial No)", report\.equipment\.(\w+)\]/g)].map((m) => m.slice(1).join("|"));
+    [...src.matchAll(/\["(KVA|RECD Model No|RECD Serial No)", report\.equipment\.(\w+), "(DG Make|DG Model No|DG Serial No)", report\.equipment\.(\w+)\]/g)].map((m) => m.slice(1).join("|"));
   assert.equal(rows(sign).length, 3);
   assert.deepEqual(rows(sign), rows(detail));
   assert.match(sign, /report\.equipment && \(/, "hidden when the report has no equipment details, like the detail page");

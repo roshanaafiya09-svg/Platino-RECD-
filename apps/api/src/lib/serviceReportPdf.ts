@@ -109,7 +109,7 @@ export function buildServiceReportPdf(r: ServiceReportPdfInput): Promise<Buffer>
       row("DG", [r.dgModel, r.dgCapacityKva != null ? `${r.dgCapacityKva} kVA` : null].filter(Boolean).join(", ") || null);
       if (r.equipment) {
         const e = r.equipment;
-        row("RECD Unit", e.recdUnit ?? "Not recorded");
+        row("KVA", e.kva ?? "Not recorded");
         row("RECD Model No", e.recdModelNo ?? "Not recorded");
         row("RECD Serial No", e.recdSerialNo ?? "Not recorded");
         row("DG Make", e.dgMake ?? "Not recorded");

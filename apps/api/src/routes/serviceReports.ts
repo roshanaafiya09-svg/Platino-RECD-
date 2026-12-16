@@ -29,7 +29,7 @@ import { managedRegionIds } from "../lib/regions";
 import { logComplaintEvent } from "../lib/ticketEvents";
 import { checkSignatureDataUrl } from "../lib/signatureImage";
 import { buildServiceReportPdf, type ServiceReportPdfInput } from "../lib/serviceReportPdf";
-import { effectiveDgModel, reportEquipment } from "../lib/reportEquipment";
+import { effectiveDgModel, reportEquipment, unitKva } from "../lib/reportEquipment";
 import { getReportStorage, sha256Hex, type ReportStorage } from "../lib/reportStorage";
 import { checkSigningSession, issueSigningCredential, issueSigningSession, newSigningSessionId } from "../lib/signingSession";
 
@@ -543,7 +543,7 @@ serviceReportsRouter.get("/direct-options", async (req: AuthenticatedRequest, re
       serialNo: u.serialNo,
       model: `${u.product.name} (${u.product.model})`,
       // The unit's saved kVA: its item's capacity, else the capacity recorded on its order row, else the site's DG capacity.
-      kva: [u.product.capacityKva, u.lineItem ? u.lineItem.capacityKva : u.order.capacityKva, u.site?.dgCapacityKva].map(Number).find((n) => n > 0) ?? null,
+      kva: unitKva({ unit: u, site: u.site }),
       // The equipment details saved with THIS unit (and its site), exactly as typed on the New Order form; null = not entered.
       equipment: {
         recdUnit: u.recdUnitName, recdModelNo: u.recdModelNo, recdSerialNo: u.serialNo,
@@ -570,7 +570,7 @@ serviceReportsRouter.get("/:id", async (req: AuthenticatedRequest, res) => {
   const [customer, site, unit] = await Promise.all([
     prisma.customer.findUnique({ where: { id: report.customerId }, select: { name: true, address: true } }),
     report.siteId ? prisma.site.findUnique({ where: { id: report.siteId }, select: { companyName: true, address: true, dgModel: true, dgCapacityKva: true, dgMake: true, dgSerialNo: true } }) : null,
-    report.unitId ? prisma.recdUnit.findUnique({ where: { id: report.unitId }, select: { serialNo: true, recdModelNo: true, recdUnitName: true, dgSerialNo: true, dgModelNo: true, dgMake: true, product: { select: { name: true, model: true } } } }) : null,
+    report.unitId ? prisma.recdUnit.findUnique({ where: { id: report.unitId }, select: { serialNo: true, recdModelNo: true, recdUnitName: true, dgSerialNo: true, dgModelNo: true, dgMake: true, product: { select: { name: true, model: true, capacityKva: true } }, lineItem: { select: { capacityKva: true } }, order: { select: { capacityKva: true } } } }) : null,
   ]);
   const open = report.status === SERVICE_REPORT_STATUS.DRAFT;
   res.json({
@@ -839,7 +839,7 @@ async function pdfContext(report: ReportRow): Promise<Omit<ServiceReportPdfInput
   const [customer, site, unit, engineer] = await Promise.all([
     prisma.customer.findUnique({ where: { id: report.customerId }, select: { name: true, address: true } }),
     report.siteId ? prisma.site.findUnique({ where: { id: report.siteId }, select: { companyName: true, address: true, dgModel: true, dgCapacityKva: true, dgMake: true, dgSerialNo: true } }) : null,
-    report.unitId ? prisma.recdUnit.findUnique({ where: { id: report.unitId }, select: { serialNo: true, recdModelNo: true, recdUnitName: true, dgSerialNo: true, dgModelNo: true, dgMake: true, product: { select: { name: true, model: true } } } }) : null,
+    report.unitId ? prisma.recdUnit.findUnique({ where: { id: report.unitId }, select: { serialNo: true, recdModelNo: true, recdUnitName: true, dgSerialNo: true, dgModelNo: true, dgMake: true, product: { select: { name: true, model: true, capacityKva: true } }, lineItem: { select: { capacityKva: true } }, order: { select: { capacityKva: true } } } }) : null,
     prisma.user.findUnique({ where: { id: report.createdById }, select: { name: true } }),
   ]);
   return {
@@ -1128,7 +1128,7 @@ async function signingView(report: ReportRow) {
   const [customer, site, unit] = await Promise.all([
     prisma.customer.findUnique({ where: { id: report.customerId }, select: { name: true, address: true } }),
     report.siteId ? prisma.site.findUnique({ where: { id: report.siteId }, select: { companyName: true, address: true, dgModel: true, dgCapacityKva: true, dgMake: true, dgSerialNo: true } }) : null,
-    report.unitId ? prisma.recdUnit.findUnique({ where: { id: report.unitId }, select: { serialNo: true, recdModelNo: true, recdUnitName: true, dgSerialNo: true, dgModelNo: true, dgMake: true, product: { select: { name: true, model: true } } } }) : null,
+    report.unitId ? prisma.recdUnit.findUnique({ where: { id: report.unitId }, select: { serialNo: true, recdModelNo: true, recdUnitName: true, dgSerialNo: true, dgModelNo: true, dgMake: true, product: { select: { name: true, model: true, capacityKva: true } }, lineItem: { select: { capacityKva: true } }, order: { select: { capacityKva: true } } } }) : null,
   ]);
   return {
     id: report.id,
