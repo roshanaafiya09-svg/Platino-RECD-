@@ -1,0 +1,145 @@
+import { Prisma } from "@prisma/client";
+import { canCorrectSerial, MAX_ORDER_VALUE, type UpdateOrderInput } from "@recd/shared";
+import { prisma } from "./prisma";
+import { OrderCreationError, resolveDuplicatePo } from "./orderCreation";
+import { lockedItemValues, rowValue, totalBaseValue } from "./orderValues";
+import { unitHistoryBlockers } from "./unitRetention";
+import { takenSerialsMessage } from "./serials";
+import { isSerialConflict } from "./uniqueViolations";
+
+type Tx = Prisma.TransactionClient;
+
+const refuse = (message: string, status: 400 | 409 = 409): never => {
+  throw new OrderCreationError(status, message);
+};
+
+/** What ties the matching units to other records. Empty = they can safely change hands, change item or be removed. */
+async function unitTies(tx: Tx, where: Prisma.RecdUnitWhereInput): Promise<string[]> {
+  const found = await unitHistoryBlockers(where, tx);
+  if (await tx.amcOrderUnit.count({ where: { unit: where } })) found.push("an AMC order");
+  if (await tx.warrantyHistory.count({ where: { unit: where } })) found.push("warranty history");
+  return found;
+}
+
+/**
+ * Applies an edit of an order (PO, customer, dates, exhaust hookup, each item's product / quantity / price / GST, each unit's serial and details)
+ * in ONE transaction: either all of it is saved or none of it. Only the fields present in `input` are touched.
+ */
+export async function editOrder(orderId: string, input: UpdateOrderInput, actor: { userId: string; roleKey: string | null }) {
+  const { units = [], items = [] } = input;
+  try {
+    await prisma.$transaction(async (tx) => {
+      await lockedItemValues(tx, orderId);
+      const order = await tx.order.findUniqueOrThrow({
+        where: { id: orderId },
+        include: { site: { select: { id: true } }, lineItems: true },
+      });
+
+      // Customer and PO. The duplicate-PO rule is the one a new order goes through (no override from here).
+      const customerId = input.customerId ?? order.customerId;
+      const customerChanged = customerId !== order.customerId;
+      if (customerChanged) {
+        if (!(await tx.customer.findUnique({ where: { id: customerId }, select: { id: true } }))) refuse("Customer not found", 400);
+        const ties = await unitTies(tx, { orderId });
+        const tickets = order.site ? await tx.complaint.count({ where: { siteId: order.site.id } }) : 0;
+        if (ties.length || tickets) refuse(`The customer of this order cannot be changed - it has ${[...ties, ...(tickets && !ties.length ? [`${tickets} service ticket(s)`] : [])].join(", ")}. Nothing was saved.`);
+      }
+      const poNumber = input.poNumber ?? order.poNumber;
+      // A change of letter case only is the same PO.
+      const poChanged = poNumber?.trim().toLowerCase() !== order.poNumber?.trim().toLowerCase();
+      let poDuplicateFlag: boolean | undefined;
+      if ((poChanged || customerChanged) && poNumber) {
+        await resolveDuplicatePo(tx, { customerId, poNumber, roleKey: actor.roleKey });
+        poDuplicateFlag = false;
+      }
+
+      // Units first, so a quantity reduction below sees any serial typed in this same edit.
+      for (const { id, serialNo, expectedSerialNo, ...fields } of units) {
+        // Scoped to this order: a unit id from another order matches nothing and the whole edit is rolled back.
+        const unit = await tx.recdUnit.findFirst({ where: { id, orderId }, select: { serialNo: true, status: true } });
+        if (!unit) refuse("One of the units does not belong to this order. Nothing was saved.", 400);
+        const data: Prisma.RecdUnitUpdateInput = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v || null]));
+        if (serialNo !== undefined && serialNo !== unit!.serialNo) {
+          if (await tx.recdUnit.findUnique({ where: { serialNo }, select: { id: true } })) refuse(takenSerialsMessage([serialNo]));
+          if (unit!.serialNo) {
+            // Replacing a saved serial is a correction: same rules as PATCH /recd-units/:id/serial.
+            if (!canCorrectSerial(actor.roleKey)) throw Object.assign(new OrderCreationError(400, "Only an administrator can correct a serial number. Nothing was saved."), { status: 403 });
+            if (!input.serialReason) refuse("Give the reason for changing the serial number.", 400);
+            if (unit!.status !== "active") refuse("A retired unit keeps its serial number.");
+            if (expectedSerialNo !== unit!.serialNo) refuse("The serial number of this unit changed meanwhile - reload and try again.");
+            await tx.recdUnitSerialHistory.create({ data: { unitId: id, previousSerialNo: unit!.serialNo, newSerialNo: serialNo, reason: input.serialReason!, actorId: actor.userId } });
+          }
+          data.serialNo = serialNo;
+        }
+        await tx.recdUnit.update({ where: { id }, data });
+      }
+
+      let valuesTouched = false;
+      for (const item of items) {
+        const line = item.id === null ? null : order.lineItems.find((li) => li.id === item.id) ?? refuse("One of the items does not belong to this order. Nothing was saved.", 400);
+        const current = line ?? { productId: order.productId, quantity: order.quantity, unitRate: order.unitRate };
+        const inItem: Prisma.RecdUnitWhereInput = { orderId, lineItemId: item.id };
+        const productId = item.productId ?? current.productId;
+        if (productId !== current.productId) {
+          if (!(await tx.product.findUnique({ where: { id: productId }, select: { id: true } }))) refuse("Product not found", 400);
+          const ties = await unitTies(tx, inItem);
+          if (ties.length) refuse(`This item cannot be changed to another product - its units have ${ties.join(", ")}. Nothing was saved.`);
+          await tx.recdUnit.updateMany({ where: inItem, data: { productId } });
+        }
+
+        const quantity = item.quantity ?? current.quantity;
+        if (quantity !== current.quantity) {
+          const existing = await tx.recdUnit.findMany({ where: inItem, select: { id: true, serialNo: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
+          const surplus = existing.length - quantity;
+          if (surplus > 0) {
+            // Only units with no serial number are removed, newest first.
+            const removable = existing.filter((u) => !u.serialNo).slice(0, surplus).map((u) => u.id);
+            if (removable.length < surplus) refuse(`The quantity cannot go below ${existing.length - removable.length}: those units already have a serial number. Nothing was saved.`);
+            const ties = await unitTies(tx, { id: { in: removable } });
+            if (ties.length) refuse(`The quantity cannot be reduced - a unit that would be removed has ${ties.join(", ")}. Nothing was saved.`);
+            await tx.recdUnit.deleteMany({ where: { id: { in: removable } } });
+          } else if (surplus < 0) {
+            const base = Date.now();
+            await tx.recdUnit.createMany({
+              data: Array.from({ length: -surplus }, (_, i) => ({ orderId, siteId: order.site?.id, productId, lineItemId: item.id, createdAt: new Date(base + i) })),
+            });
+          }
+        }
+
+        const unitRate = item.unitRate ?? (current.unitRate === null ? undefined : Number(current.unitRate));
+        const repriced = item.unitRate !== undefined || (quantity !== current.quantity && unitRate !== undefined);
+        const value = repriced ? rowValue(quantity, unitRate, undefined) : undefined;
+        if (value !== undefined && value > MAX_ORDER_VALUE) refuse("Quantity x unit rate is too large", 400);
+        valuesTouched ||= repriced;
+        const data = { productId, quantity, unitRate: item.unitRate, gstPercent: item.gstPercent };
+        if (line) await tx.orderLineItem.update({ where: { id: line.id }, data: { ...data, value } });
+        else await tx.order.update({ where: { id: orderId }, data: { ...data, itemValue: value } });
+      }
+
+      // Only an order that records every item's value gets a new total; any other keeps its recorded value.
+      let total: Prisma.Decimal | null = null;
+      if (valuesTouched) {
+        const values = await lockedItemValues(tx, orderId);
+        total = totalBaseValue([values.itemValue, ...values.lineItems.map((li) => li.value)]);
+        if (total?.greaterThan(MAX_ORDER_VALUE)) refuse("The total value is too large", 400);
+      }
+
+      const toDate = (v: string | null | undefined) => (v ? new Date(v) : v);
+      await tx.order.update({
+        where: { id: orderId },
+        data: {
+          customerId,
+          poNumber: input.poNumber,
+          poDuplicateFlag,
+          orderDate: toDate(input.orderDate),
+          poDate: toDate(input.poDate),
+          plannedExhaustHookupType: input.plannedExhaustHookupType,
+          ...(total ? { value: total } : {}),
+        },
+      });
+    }, { timeout: 20000 });
+  } catch (err) {
+    if (isSerialConflict(err)) refuse("One of those serial numbers is already registered to another unit. Nothing was saved.");
+    throw err;
+  }
+}

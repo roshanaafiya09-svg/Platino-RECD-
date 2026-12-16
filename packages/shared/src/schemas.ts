@@ -121,20 +121,6 @@ const equipmentText = z.string().trim().max(120).optional();
 /** The typed details of ONE unit (same position as its serial in recdSerials): its RECD Model No / RECD Unit and its own DG Serial No / DG Model No / DG Make. */
 export const recdUnitDetailSchema = z.object({ modelNo: equipmentText, unitName: equipmentText, dgSerialNo: equipmentText, dgModelNo: equipmentText, dgMake: equipmentText });
 
-/** Editing an existing order: its PO number and the typed equipment details of its units. A box sent empty clears that value; a unit not sent is not touched. Prices, quantities and serials are not editable here. */
-const editableEquipmentText = z.string().trim().max(120);
-export const updateOrderSchema = z.object({
-  poNumber: z.string().trim().min(1, "PO number is required").max(60).optional(),
-  units: z.array(z.object({
-    id: z.string().min(1),
-    recdUnitName: editableEquipmentText,
-    recdModelNo: editableEquipmentText,
-    dgMake: editableEquipmentText,
-    dgSerialNo: editableEquipmentText,
-    dgModelNo: editableEquipmentText,
-  }).strict()).max(2000).optional(),
-}).strict();
-
 /** DG / RECD capacity of one item row (kVA). */
 const itemCapacityKva = z.number().positive("Capacity must be more than 0").max(100000).optional();
 
@@ -164,6 +150,39 @@ const gstPercentValue = z
   .min(0, "GST % cannot be negative")
   .max(100, "GST % cannot be more than 100")
   .refine((v) => /^\d+(\.\d{1,2})?$/.test(String(v)), "GST % can have at most two decimals");
+
+/**
+ * Editing an existing order. Everything is optional and only what is sent is touched: PO, customer, dates, exhaust hookup, each item's product / quantity /
+ * unit rate / GST % (`id: null` is the order's first item) and each unit's serial and equipment details (a box sent empty clears that value). Replacing a
+ * serial that is already saved is a correction: it needs `expectedSerialNo` and `serialReason`. The order's total is worked out by the server.
+ */
+const editableEquipmentText = z.string().trim().max(120);
+export const updateOrderSchema = z.object({
+  poNumber: z.string().trim().min(1, "PO number is required").max(60).optional(),
+  customerId: z.string().min(1).optional(),
+  orderDate: z.string().datetime().nullable().optional(),
+  poDate: z.string().datetime().nullable().optional(),
+  plannedExhaustHookupType: z.string().max(120).nullable().optional(),
+  serialReason: z.string().trim().min(3, "Give the reason for changing the serial number").max(500).optional(),
+  items: z.array(z.object({
+    id: z.string().min(1).nullable(),
+    productId: z.string().min(1).optional(),
+    quantity: z.number().int().positive().max(MAX_ORDER_ITEM_QUANTITY).optional(),
+    unitRate: unitRateAmount.optional(),
+    gstPercent: gstPercentValue.optional(),
+  }).strict()).max(31).optional(),
+  units: z.array(z.object({
+    id: z.string().min(1),
+    serialNo: recdSerialSchema.optional(),
+    expectedSerialNo: z.string().optional(),
+    recdUnitName: editableEquipmentText,
+    recdModelNo: editableEquipmentText,
+    dgMake: editableEquipmentText,
+    dgSerialNo: editableEquipmentText,
+    dgModelNo: editableEquipmentText,
+  }).strict()).max(2000).optional(),
+}).strict();
+export type UpdateOrderInput = z.infer<typeof updateOrderSchema>;
 
 /** Unit rate and GST % travel together, and Qty x Unit Rate must fit the money columns. */
 function checkRatePair(v: { quantity: number; unitRate?: number; gstPercent?: number }, ctx: z.RefinementCtx) {
@@ -526,7 +545,18 @@ export const createProductSchema = z.object({
   unitOfMeasure: z.enum([PRODUCT_UNIT.NOS, PRODUCT_UNIT.LTR, PRODUCT_UNIT.MTR, PRODUCT_UNIT.KG, PRODUCT_UNIT.SET]).optional(),
 });
 
-export const updateProductSchema = createProductSchema.partial();
+/** Editing an item: every field is optional, and an optional detail sent as null is cleared. */
+export const updateProductSchema = createProductSchema.partial().extend({
+  ratingSpec: z.string().nullable().optional(),
+  capacityKva: z.number().nullable().optional(),
+  warrantyMonths: z.number().int().nullable().optional(),
+  shape: z.enum(["cylinder", "triangle", "rectangle"]).nullable().optional(),
+  dimensions: z.string().nullable().optional(),
+  weightKg: z.number().nullable().optional(),
+  silencerType: z.union([z.literal(1), z.literal(2)]).nullable().optional(),
+  description: z.string().trim().max(2000).nullable().optional(),
+  hsnSacNo: z.string().trim().max(30).nullable().optional(),
+});
 
 export const registerVendorSchema = z.object({
   name: z.string().min(1),

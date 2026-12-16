@@ -643,8 +643,8 @@ test("the only places that create RECD units are the ones covered by serial test
     }
   };
   walk(path.join(__dirname, "..", "src"));
-  // A new creation path must be added here AND given a missing/duplicate serial test above.
-  assert.deepEqual(found.sort(), ["lib/orderCreation.ts", "routes/orders.ts", "routes/sites.ts"]);
+  // A new creation path must be added here AND given a missing/duplicate serial test above (lib/orderEdit.ts only adds serial-pending units on a quantity increase: see test/db/orderEdit.db.test.ts).
+  assert.deepEqual(found.sort(), ["lib/orderCreation.ts", "lib/orderEdit.ts", "routes/orders.ts", "routes/sites.ts"]);
 });
 
 // --- AI order: confirmation step (the proposal step is tested earlier) ----------------------

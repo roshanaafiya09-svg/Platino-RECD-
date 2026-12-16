@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/apiClient";
+import { apiErrorMessage } from "@/lib/apiError";
 
 type FieldKey = "recdUnitName" | "recdModelNo" | "dgMake" | "dgSerialNo" | "dgModelNo";
 
@@ -13,93 +14,236 @@ const FIELDS: { key: FieldKey; label: string }[] = [
   { key: "dgModelNo", label: "DG Model No." },
 ];
 
-type Product = { name: string; model: string };
-type ApiUnit = { id: string; lineItemId: string | null } & Record<FieldKey, string | null>;
-type ApiOrder = { orderNumber: string; poNumber: string | null; product: Product; lineItems: { id: string; product: Product }[]; units: ApiUnit[] };
-type Row = { id: string; title: string } & Record<FieldKey, string>;
+const EXHAUST_OPTIONS = [
+  { value: "replace_existing_silencer", label: "Replace existing silencer with RECD" },
+  { value: "add_after_existing_exhaust", label: "Add RECD after existing exhaust" },
+];
 
-/** Edits an existing order's PO number and each unit's equipment details. Only what was changed is sent. */
+type Product = { id: string; name: string; model: string };
+type ApiItem = { productId: string; quantity: number; unitRate: string | null; gstPercent: string | null };
+type ApiUnit = { id: string; lineItemId: string | null; serialNo: string | null } & Record<FieldKey, string | null>;
+type ApiOrder = ApiItem & {
+  orderNumber: string;
+  customerId: string;
+  customer: { id: string; name: string };
+  poNumber: string | null;
+  poDate: string | null;
+  orderDate: string | null;
+  plannedExhaustHookupType: string | null;
+  product: Product;
+  lineItems: (ApiItem & { id: string; product: Product })[];
+  units: ApiUnit[];
+};
+
+type Head = { customerId: string; poNumber: string; poDate: string; orderDate: string; exhaust: string };
+type ItemRow = { id: string | null; productId: string; quantity: string; unitRate: string; gstPercent: string };
+type UnitRow = { id: string; itemId: string | null; serialNo: string } & Record<FieldKey, string>;
+type Form = { head: Head; items: ItemRow[]; units: UnitRow[] };
+
+const day = (v: string | null) => (v ? v.slice(0, 10) : "");
+const amount = (v: string | null) => (v === null ? "" : String(Number(v)));
+const toIso = (v: string) => (v ? `${v}T00:00:00.000Z` : null);
+
+function formOf(o: ApiOrder): Form {
+  const row = (id: string | null, i: ApiItem): ItemRow => ({ id, productId: i.productId, quantity: String(i.quantity), unitRate: amount(i.unitRate), gstPercent: amount(i.gstPercent) });
+  return {
+    head: { customerId: o.customerId, poNumber: o.poNumber ?? "", poDate: day(o.poDate), orderDate: day(o.orderDate), exhaust: o.plannedExhaustHookupType ?? "" },
+    items: [row(null, o), ...o.lineItems.map((li) => row(li.id, li))],
+    units: o.units.map((u) => ({
+      id: u.id,
+      itemId: u.lineItemId ?? null,
+      serialNo: u.serialNo ?? "",
+      recdUnitName: u.recdUnitName ?? "",
+      recdModelNo: u.recdModelNo ?? "",
+      dgMake: u.dgMake ?? "",
+      dgSerialNo: u.dgSerialNo ?? "",
+      dgModelNo: u.dgModelNo ?? "",
+    })),
+  };
+}
+
+/** Only what was changed, in the shape PATCH /orders/:id takes. Throws a message for the user when a box cannot be sent. */
+function changes(initial: Form, form: Form, serialReason: string) {
+  const body: Record<string, unknown> = {};
+  const h = form.head, h0 = initial.head;
+  if (h.customerId !== h0.customerId) body.customerId = h.customerId;
+  if (h.poNumber.trim() !== h0.poNumber) body.poNumber = h.poNumber.trim();
+  if (h.poDate !== h0.poDate) body.poDate = toIso(h.poDate);
+  if (h.orderDate !== h0.orderDate) body.orderDate = toIso(h.orderDate);
+  if (h.exhaust !== h0.exhaust) body.plannedExhaustHookupType = h.exhaust || null;
+
+  const items = form.items.flatMap((r, i) => {
+    const was = initial.items[i];
+    const out: Record<string, unknown> = {};
+    if (r.productId !== was.productId) out.productId = r.productId;
+    if (r.quantity !== was.quantity) out.quantity = Number(r.quantity);
+    if (r.unitRate !== was.unitRate || r.gstPercent !== was.gstPercent) {
+      if (r.unitRate === "" || r.gstPercent === "") throw new Error(`Item ${i + 1}: enter both the unit rate and the GST %.`);
+      out.unitRate = Number(r.unitRate);
+      out.gstPercent = Number(r.gstPercent);
+    }
+    return Object.keys(out).length ? [{ id: r.id, ...out }] : [];
+  });
+  if (items.length) body.items = items;
+
+  let correcting = false;
+  const units = form.units.flatMap((u, i) => {
+    const was = initial.units[i];
+    const serial = u.serialNo.trim().toUpperCase();
+    const serialChanged = serial !== was.serialNo;
+    if (serialChanged && !serial) throw new Error(`Serial number ${was.serialNo} cannot be removed. You can change it to the correct number.`);
+    if (!serialChanged && !FIELDS.some((f) => u[f.key].trim() !== was[f.key])) return [];
+    if (serialChanged && was.serialNo) correcting = true;
+    const { itemId: _itemId, serialNo: _serialNo, ...fields } = u;
+    return [{ ...fields, ...(serialChanged && { serialNo: serial, ...(was.serialNo && { expectedSerialNo: was.serialNo }) }) }];
+  });
+  if (units.length) body.units = units;
+  if (correcting) body.serialReason = serialReason.trim();
+  return body;
+}
+
+/** Edits everything on an existing order: customer, PO, dates, each item's product / quantity / price / GST, and each unit's serial and equipment details. Only what was changed is sent. */
 export function EditOrderModal({ orderId, onClose, onSaved }: { orderId: string; onClose: () => void; onSaved: () => void }) {
   const [order, setOrder] = useState<ApiOrder | null>(null);
-  const [po, setPo] = useState("");
-  const [initial, setInitial] = useState<Row[]>([]);
-  const [rows, setRows] = useState<Row[]>([]);
+  const [initial, setInitial] = useState<Form | null>(null);
+  const [form, setForm] = useState<Form | null>(null);
+  const [customers, setCustomers] = useState<{ id: string; name: string }[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [serialReason, setSerialReason] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api<ApiOrder>(`/orders/${orderId}`)
-      .then((o) => {
-        // Units under the item they belong to (no line item = the order's first item), in the saved order.
-        const items = [{ id: null as string | null, product: o.product }, ...o.lineItems];
-        const loaded = items.flatMap((item, i) =>
-          o.units
-            .filter((u) => (u.lineItemId ?? null) === item.id)
-            .map((u, n) => ({
-              id: u.id,
-              title: `Item ${i + 1}, unit ${n + 1}: ${item.product.name}`,
-              recdUnitName: u.recdUnitName ?? "",
-              recdModelNo: u.recdModelNo ?? "",
-              dgMake: u.dgMake ?? "",
-              dgSerialNo: u.dgSerialNo ?? "",
-              dgModelNo: u.dgModelNo ?? "",
-            })),
-        );
+    Promise.all([api<ApiOrder>(`/orders/${orderId}`), api<{ id: string; name: string }[]>("/customers"), api<Product[]>("/products")])
+      .then(([o, c, p]) => {
         setOrder(o);
-        setPo(o.poNumber ?? "");
-        setInitial(loaded);
-        setRows(loaded);
+        setCustomers(c);
+        setProducts(p);
+        setInitial(formOf(o));
+        setForm(formOf(o));
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load the order"));
+      .catch((err) => setError(apiErrorMessage(err, "Failed to load the order")));
   }, [orderId]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!order) return;
-    const units = rows
-      .filter((r, i) => FIELDS.some((f) => r[f.key].trim() !== initial[i][f.key]))
-      .map(({ title: _title, ...unit }) => unit);
-    const poChanged = po.trim() !== (order.poNumber ?? "");
-    if (!poChanged && units.length === 0) return onClose();
-    setSaving(true);
+    if (!initial || !form) return;
     setError(null);
+    let body: Record<string, unknown>;
     try {
-      await api(`/orders/${orderId}`, { method: "PATCH", body: JSON.stringify({ ...(poChanged && { poNumber: po.trim() }), ...(units.length > 0 && { units }) }) });
+      body = changes(initial, form, serialReason);
+    } catch (err) {
+      return setError((err as Error).message);
+    }
+    if (Object.keys(body).length === 0) return onClose();
+    setSaving(true);
+    try {
+      await api(`/orders/${orderId}`, { method: "PATCH", body: JSON.stringify(body) });
       onSaved();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save the order");
+      setError(apiErrorMessage(err, "Failed to save the order"));
       setSaving(false);
     }
   }
 
+  const setHead = (patch: Partial<Head>) => setForm((f) => f && { ...f, head: { ...f.head, ...patch } });
+  const setItem = (index: number, patch: Partial<ItemRow>) => setForm((f) => f && { ...f, items: f.items.map((r, i) => (i === index ? { ...r, ...patch } : r)) });
+  const setUnit = (id: string, patch: Partial<UnitRow>) => setForm((f) => f && { ...f, units: f.units.map((u) => (u.id === id ? { ...u, ...patch } : u)) });
+
+  const correcting = !!initial && !!form && form.units.some((u, i) => initial.units[i].serialNo && u.serialNo.trim().toUpperCase() !== initial.units[i].serialNo);
+  const label = "block text-xs text-gray-600";
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-panel" style={{ maxWidth: "46rem" }} role="dialog" aria-labelledby="order-edit-title" onClick={(e) => e.stopPropagation()} data-testid="order-edit-modal">
+      <div className="modal-panel" style={{ maxWidth: "52rem" }} role="dialog" aria-labelledby="order-edit-title" onClick={(e) => e.stopPropagation()} data-testid="order-edit-modal">
         <div className="mb-4 flex items-center justify-between">
           <h3 id="order-edit-title" className="text-lg font-semibold">Edit order {order?.orderNumber ?? ""}</h3>
           <button type="button" onClick={onClose} aria-label="Close" className="text-gray-400 hover:text-gray-600">✕</button>
         </div>
-        {!order && !error && <p className="text-sm text-gray-500">Loading…</p>}
-        {order && (
+        {!form && !error && <p className="text-sm text-gray-500">Loading…</p>}
+        {order && form && (
           <form onSubmit={submit} className="space-y-4">
-            <label className="block text-sm font-medium text-gray-700">
-              PO number
-              <input className="field mt-1 w-full" maxLength={60} required={order.poNumber !== null} value={po} onChange={(e) => setPo(e.target.value)} data-testid="order-edit-po" />
-            </label>
-            {rows.map((r, i) => (
-              <fieldset key={r.id} className="rounded-lg border border-gray-200 p-3" data-testid={`order-edit-unit-${i}`}>
-                <legend className="px-1 text-xs font-semibold text-gray-600">{r.title}</legend>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {FIELDS.map((f) => (
-                    <label key={f.key} className="block text-xs text-gray-600">
-                      {f.label}
-                      <input className="field mt-1 w-full" maxLength={120} value={r[f.key]} onChange={(e) => setRows((prev) => prev.map((x) => (x.id === r.id ? { ...x, [f.key]: e.target.value } : x)))} data-testid={`order-edit-unit-${i}-${f.key}`} />
-                    </label>
-                  ))}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className={`${label} sm:col-span-2`}>
+                Customer
+                <select className="field mt-1 w-full" value={form.head.customerId} onChange={(e) => setHead({ customerId: e.target.value })} data-testid="order-edit-customer">
+                  {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+              </label>
+              <label className={label}>
+                PO number
+                <input className="field mt-1 w-full" maxLength={60} required={order.poNumber !== null} value={form.head.poNumber} onChange={(e) => setHead({ poNumber: e.target.value })} data-testid="order-edit-po" />
+              </label>
+              <label className={label}>
+                PO date
+                <input type="date" className="field mt-1 w-full" value={form.head.poDate} onChange={(e) => setHead({ poDate: e.target.value })} data-testid="order-edit-po-date" />
+              </label>
+              <label className={label}>
+                Order date
+                <input type="date" className="field mt-1 w-full" value={form.head.orderDate} onChange={(e) => setHead({ orderDate: e.target.value })} data-testid="order-edit-order-date" />
+              </label>
+              <label className={label}>
+                Planned exhaust hookup
+                <select className="field mt-1 w-full" value={form.head.exhaust} onChange={(e) => setHead({ exhaust: e.target.value })} data-testid="order-edit-exhaust">
+                  <option value="">Not set</option>
+                  {EXHAUST_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              </label>
+            </div>
+
+            {form.items.map((r, i) => (
+              <fieldset key={r.id ?? "first"} className="space-y-3 rounded-lg border border-gray-200 p-3" data-testid={`order-edit-item-${i}`}>
+                <legend className="px-1 text-xs font-semibold text-gray-600">Item {i + 1}</legend>
+                <label className={label}>
+                  Item
+                  <select className="field mt-1 w-full" value={r.productId} onChange={(e) => setItem(i, { productId: e.target.value })} data-testid={`order-edit-item-${i}-product`}>
+                    {products.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.model})</option>)}
+                  </select>
+                </label>
+                <div className="grid grid-cols-3 gap-3">
+                  <label className={label}>
+                    Quantity
+                    <input type="number" required min={1} step={1} max={Math.max(50, Number(initial!.items[i].quantity))} className="field mt-1 w-full" value={r.quantity} onChange={(e) => setItem(i, { quantity: e.target.value })} data-testid={`order-edit-item-${i}-quantity`} />
+                  </label>
+                  <label className={label}>
+                    Unit rate (₹)
+                    <input type="number" min={0} step="0.01" className="field mt-1 w-full" value={r.unitRate} onChange={(e) => setItem(i, { unitRate: e.target.value })} data-testid={`order-edit-item-${i}-rate`} />
+                  </label>
+                  <label className={label}>
+                    GST %
+                    <input type="number" min={0} max={100} step="0.01" className="field mt-1 w-full" value={r.gstPercent} onChange={(e) => setItem(i, { gstPercent: e.target.value })} data-testid={`order-edit-item-${i}-gst`} />
+                  </label>
                 </div>
+                {form.units.filter((u) => u.itemId === r.id).map((u, n) => {
+                  const index = form.units.findIndex((x) => x.id === u.id);
+                  return (
+                    <div key={u.id} className="rounded-lg bg-gray-50 p-3" data-testid={`order-edit-unit-${index}`}>
+                      <p className="mb-2 text-xs font-semibold text-gray-600">Unit {n + 1}</p>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <label className={label}>
+                          RECD Serial No.
+                          <input className="field mt-1 w-full font-mono" maxLength={40} placeholder="Serial pending" value={u.serialNo} onChange={(e) => setUnit(u.id, { serialNo: e.target.value })} data-testid={`order-edit-unit-${index}-serialNo`} />
+                        </label>
+                        {/* RECD Unit is no longer entered on new orders (KVA covers it); it stays editable where a value was saved earlier. */}
+                        {FIELDS.filter((f) => f.key !== "recdUnitName" || initial!.units[index].recdUnitName).map((f) => (
+                          <label key={f.key} className={label}>
+                            {f.label}
+                            <input className="field mt-1 w-full" maxLength={120} value={u[f.key]} onChange={(e) => setUnit(u.id, { [f.key]: e.target.value })} data-testid={`order-edit-unit-${index}-${f.key}`} />
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
               </fieldset>
             ))}
-            <p className="text-xs text-gray-500">KVA comes from the item: set it in Items, then Edit. Quantities, prices and serial numbers are not changed here.</p>
+            {correcting && (
+              <label className={label}>
+                Reason for changing the serial number
+                <input className="field mt-1 w-full" required minLength={3} maxLength={500} placeholder="e.g. typed wrongly when the order was created" value={serialReason} onChange={(e) => setSerialReason(e.target.value)} data-testid="order-edit-serial-reason" />
+              </label>
+            )}
+            <p className="text-xs text-gray-500">KVA comes from the item: change it in Items, then Edit. If you increase a quantity, save and open Edit again to fill in the new units.</p>
             {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600" role="alert" data-testid="order-edit-error">{error}</p>}
             <div className="flex justify-end gap-3">
               <button type="button" onClick={onClose} className="rounded-lg border border-gray-300 px-5 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Cancel</button>
@@ -107,7 +251,7 @@ export function EditOrderModal({ orderId, onClose, onSaved }: { orderId: string;
             </div>
           </form>
         )}
-        {!order && error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600" role="alert">{error}</p>}
+        {!form && error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600" role="alert">{error}</p>}
       </div>
     </div>
   );

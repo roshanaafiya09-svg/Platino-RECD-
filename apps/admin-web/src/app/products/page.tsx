@@ -32,8 +32,8 @@ interface Product {
  * section is still below, behind this switch - set it to true to bring it back. The full version is also saved on the local branch
  * keep/item-popup-with-technical-details.
  *
- * While it is hidden, a NEW item's Model is taken from its Item Code (the API still requires a Model and keeps it unique), and editing an item sends its
- * existing Model and technical values back unchanged, so nothing already stored is altered.
+ * The switch only concerns the NEW item popup: Edit Item always shows every technical field. While it is hidden, a NEW item's Model is taken from its Item Code
+ * (the API still requires a Model and keeps it unique).
  */
 const SHOW_TECHNICAL_DETAILS = false;
 
@@ -181,7 +181,9 @@ function ProductsPageInner() {
         throw new Error("Item Code, HSN/SAC and Unit are required");
       }
       if (editing) {
-        await api(`/products/${editing.id}`, { method: "PUT", body: JSON.stringify(body) });
+        // A box emptied while editing is sent as null, so the saved value is cleared (undefined would leave it as it was).
+        const cleared = Object.fromEntries((["ratingSpec", "capacityKva", "warrantyMonths", "shape", "dimensions", "weightKg", "silencerType", "description", "hsnSacNo"] as const).map((k) => [k, body[k] ?? null]));
+        await api(`/products/${editing.id}`, { method: "PUT", body: JSON.stringify({ ...body, ...cleared }) });
       } else {
         await api("/products", { method: "POST", body: JSON.stringify(body) });
       }
@@ -460,10 +462,14 @@ function ProductsPageInner() {
               </section>
               )}
 
-              {/* After an item exists, its equipment details can be filled in here (Edit Item). The New Item popup stays the six-field picture. The capacity feeds the KVA column on the order pages. */}
+              {/* Edit Item shows every remaining detail of the item. The New Item popup stays the six-field picture. The capacity feeds the KVA column on the order pages. */}
               {!SHOW_TECHNICAL_DETAILS && editing && (
               <section className="space-y-3 border-t border-gray-200 pt-4" data-testid="item-equipment-details">
                 <h4 className="text-sm font-bold" style={{ color: "#0f2a66" }}>Equipment details</h4>
+                <div>
+                  <label htmlFor="item-edit-model" className={LABEL}>Model <span className={STAR}>*</span></label>
+                  <input id="item-edit-model" required placeholder="Model (unique)" className="field w-full" value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} data-testid="item-edit-model" />
+                </div>
                 <div>
                   <label htmlFor="item-edit-rating" className={LABEL}>Rating spec</label>
                   <input id="item-edit-rating" placeholder="Rating spec (optional)" className="field w-full" value={form.ratingSpec} onChange={(e) => setForm({ ...form, ratingSpec: e.target.value })} data-testid="item-edit-rating" />
@@ -477,6 +483,30 @@ function ProductsPageInner() {
                     <label htmlFor="item-edit-warranty" className={LABEL}>Warranty (months)</label>
                     <input id="item-edit-warranty" type="number" min={0} placeholder="Warranty (months)" title="Default duration for new unit warranties. A unit keeps the duration it was recorded with." className="field w-full" value={form.warrantyMonths} onChange={(e) => setForm({ ...form, warrantyMonths: e.target.value })} data-testid="item-edit-warranty" />
                   </div>
+                  <div>
+                    <label htmlFor="item-edit-shape" className={LABEL}>Shape</label>
+                    <select id="item-edit-shape" className="field w-full" value={form.shape} onChange={(e) => setForm({ ...form, shape: e.target.value })} data-testid="item-edit-shape">
+                      {SHAPE_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>{o.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="item-edit-weight" className={LABEL}>Weight (kg)</label>
+                    <input id="item-edit-weight" type="number" min={0} step="0.01" placeholder="Weight (kg)" className="field w-full" value={form.weightKg} onChange={(e) => setForm({ ...form, weightKg: e.target.value })} data-testid="item-edit-weight" />
+                  </div>
+                </div>
+                <div>
+                  <label htmlFor="item-edit-dimensions" className={LABEL}>Dimensions</label>
+                  <input id="item-edit-dimensions" placeholder="Dimensions (e.g. 1200 x 600 x 900 mm)" className="field w-full" value={form.dimensions} onChange={(e) => setForm({ ...form, dimensions: e.target.value })} data-testid="item-edit-dimensions" />
+                </div>
+                <div>
+                  <label htmlFor="item-edit-silencer" className={LABEL}>Silencer Type</label>
+                  <select id="item-edit-silencer" className="field w-full" value={form.silencerType} onChange={(e) => setForm({ ...form, silencerType: e.target.value })} data-testid="item-edit-silencer">
+                    {SILENCER_TYPE_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
                 </div>
               </section>
               )}

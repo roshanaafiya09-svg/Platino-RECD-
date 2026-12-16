@@ -118,12 +118,13 @@ test("New Order form: one unit table per item, one line per unit of THAT item's 
   assert.match(page, /\{r\.units\.map\(\(u, ui\) => \(/, "the lines come from the item's own units, never from the order total");
   const head = page.slice(page.indexOf("order-unit-table-"), page.indexOf("<tbody>", page.indexOf("order-unit-table-")));
   const at = [">KVA<", "cols.map(([, label])"].map((h) => head.indexOf(h));
-  assert.ok(at.every((i) => i > 0) && [...at].sort((a, b) => a - b).join() === at.join(), "KVA, then the six detail columns");
+  assert.ok(at.every((i) => i > 0) && [...at].sort((a, b) => a - b).join() === at.join(), "KVA, then the five detail columns");
   assert.equal(head.includes("S.No"), false, "no S.No column in the unit table");
   assert.equal(/\{ui \+ 1\}<\/td>/.test(page), false, "no row-number cell in the unit table");
   const cols = page.slice(page.indexOf("const cols = ["), page.indexOf("] as const;", page.indexOf("const cols = [")));
-  const labels = ["RECD Serial No.", "RECD Unit", "RECD Model No.", "DG Make", "DG Serial No.", "DG Model No."].map((l) => cols.indexOf(`"${l}"`));
-  assert.ok(labels.every((i) => i > 0) && [...labels].sort((a, b) => a - b).join() === labels.join(), "RECD Serial, RECD Unit, RECD Model, DG Make, DG Serial, DG Model");
+  const labels = ["RECD Serial No.", "RECD Model No.", "DG Make", "DG Serial No.", "DG Model No."].map((l) => cols.indexOf(`"${l}"`));
+  assert.ok(labels.every((i) => i > 0) && [...labels].sort((a, b) => a - b).join() === labels.join(), "RECD Serial, RECD Model, DG Make, DG Serial, DG Model");
+  assert.equal(cols.includes("RECD Unit"), false, "no RECD Unit box on New Order: KVA covers it");
   assert.match(page, /className="overflow-x-auto"[\s\S]*min-w-\[900px\]/, "scrolls inside the card on narrow screens");
   assert.match(page, /Number\(product\?\.capacityKva\)/, "KVA comes from the product's catalogue capacity");
   assert.match(page, /kva > 0 \? kva\.toLocaleString\("en-IN"\) : "—"/, "no capacity shows a dash");
@@ -249,7 +250,7 @@ test("order detail page: every item row (quantity, item) and the total quantity"
   assert.match(detail, /Customer PO/, "the PO number is still shown on the order");
 });
 
-test("RECD Unit is its own box and column: sent as unitName, never merged into the model", () => {
+test("RECD Unit (no longer a New Order box) keeps its own field and Order Details column: sent as unitName, never merged into the model", () => {
   const u = { ...newUnitRow(), unitName: " Unit-X ", model: "MODEL-9" };
   const item = { ...newItemRow(1), productId: "p1", unitRate: "10", gstPercent: "5", units: [u] };
   const d = toOrderItems([item], "p1").first.recdUnitDetails[0];

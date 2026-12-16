@@ -644,7 +644,6 @@ function OrdersPageInner() {
                   const kva = ri === 0 && newProduct ? 0 : Number(product?.capacityKva);
                   const cols = [
                     ["serial", "RECD Serial No.", "Serial number", "serial"],
-                    ["unitName", "RECD Unit", "RECD unit", "unit"],
                     ["model", "RECD Model No.", "RECD model no", "model"],
                     ["dgMake", "DG Make", "DG make", "dg-make"],
                     ["dgSerial", "DG Serial No.", "DG serial no", "dg-serial"],

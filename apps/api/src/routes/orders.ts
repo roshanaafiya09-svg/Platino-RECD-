@@ -5,7 +5,8 @@ import { authenticate, requirePermission, type AuthenticatedRequest } from "../m
 import { asString } from "../lib/params";
 import { findTakenSerials, takenSerialsMessage } from "../lib/serials";
 import { isSerialConflict, SERIAL_RACE_MESSAGE } from "../lib/uniqueViolations";
-import { assertOrderReferences, createNewOrder, OrderCreationError, resolveDuplicatePo } from "../lib/orderCreation";
+import { assertOrderReferences, createNewOrder, OrderCreationError } from "../lib/orderCreation";
+import { editOrder } from "../lib/orderEdit";
 import { isUnitHistoryViolation, unitHistoryBlockedMessage, unitHistoryBlockers } from "../lib/unitRetention";
 import { SITE_PEOPLE_INCLUDE } from "../lib/safeSelect";
 import { lockedItemValues, rowValue, totalBaseValue } from "../lib/orderValues";
@@ -102,41 +103,24 @@ ordersRouter.post("/", requirePermission(PERMISSION_KEY.MANAGE_ORDERS), async (r
   }
 });
 
-/** Edits an order's PO number and the equipment details of its units, all or nothing. */
+/** Edits an order: PO, customer, dates, items and units, all or nothing (see lib/orderEdit.ts). */
 ordersRouter.patch("/:id", requirePermission(PERMISSION_KEY.MANAGE_ORDERS), async (req: AuthenticatedRequest, res) => {
   const parsed = updateOrderSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
-  const { poNumber, units = [] } = parsed.data;
 
   const orderId = asString(req.params.id);
-  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, customerId: true, poNumber: true } });
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, customerId: true } });
   if (!order) return res.status(404).json({ error: "Order not found" });
   if (req.auth!.customerId && order.customerId !== req.auth!.customerId) {
     return res.status(403).json({ error: "Forbidden" });
   }
 
   try {
-    await prisma.$transaction(async (tx) => {
-      if (poNumber !== undefined && poNumber !== order.poNumber) {
-        // A change of letter case only is the same PO; anything else goes through the same duplicate rule as a new order (no override from here).
-        if (poNumber.toLowerCase() !== order.poNumber?.trim().toLowerCase()) {
-          await resolveDuplicatePo(tx, { customerId: order.customerId, poNumber, roleKey: req.auth!.roleKey });
-          await tx.order.update({ where: { id: orderId }, data: { poNumber, poDuplicateFlag: false } });
-        } else {
-          await tx.order.update({ where: { id: orderId }, data: { poNumber } });
-        }
-      }
-      for (const { id, ...fields } of units) {
-        const data = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v || null]));
-        // Scoped to this order: a unit id from another order matches nothing and the whole edit is rolled back.
-        const { count } = await tx.recdUnit.updateMany({ where: { id, orderId }, data });
-        if (count === 0) throw new OrderCreationError(400, "One of the units does not belong to this order. Nothing was saved.");
-      }
-    }, { timeout: 20000 });
+    await editOrder(orderId, parsed.data, { userId: req.auth!.userId, roleKey: req.auth!.roleKey });
   } catch (err) {
     if (err instanceof OrderCreationError) {
       // The shared message talks about the New Order form's "allow duplicate" box, which this screen does not have.
-      const message = err.code === "DUPLICATE_PO" ? `PO ${poNumber} already exists for this customer (order ${err.existingOrderNumber}). Nothing was saved.` : err.message;
+      const message = err.code === "DUPLICATE_PO" ? `This PO already exists for this customer (order ${err.existingOrderNumber}). Nothing was saved.` : err.message;
       return res.status(err.status).json({ error: message, ...(err.code ? { code: err.code } : {}) });
     }
     throw err;
