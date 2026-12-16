@@ -209,6 +209,9 @@ async function loadWithAccess(req: AuthenticatedRequest, res: Response, id: stri
 // ---------------------------------------------------------------------------
 
 const dateOnly = (d: Date) => d.toISOString().slice(0, 10);
+/** The address printed for a report's site (detail page, signing view, PDF): the site's own, else the one registered with the customer (an order's Site is created without an address). */
+const reportSiteAddress = (site: { address: string | null } | null, customer: { address: string | null } | null) =>
+  site ? site.address?.trim() || customer?.address?.trim() || null : null;
 const isFinal = (status: string) => (SERVICE_REPORT_FINAL_STATUSES as string[]).includes(status);
 
 function toApi(r: ReportRow) {
@@ -479,6 +482,9 @@ serviceReportsRouter.get("/", async (req: AuthenticatedRequest, res) => {
  * The choices behind "+ New Service Report": WITHOUT a query, the customers the caller may report on (those with an active RECD unit at a site in
  * their scope); WITH ?customerId=, that customer's active RECD units (DG) with their Site, so the form can show the derived Site read-only and warn
  * about an open ticket or an open direct report on the unit. Same boundary as creating a direct report (MANAGE_COMPLAINTS; vendor / region scope).
+ * `?q=` narrows the customers by name. With ?customerId= the answer also carries the customer's saved details (registered address, primary contact)
+ * and each site's own contacts, so the form fills them in: an order's Site is created WITHOUT an address, so for most sites the only saved address is
+ * the one on the Customer. The customer's details are returned only when the caller may report on at least one of its units.
  */
 serviceReportsRouter.get("/direct-options", async (req: AuthenticatedRequest, res) => {
   const a = req.auth!;
@@ -489,8 +495,9 @@ serviceReportsRouter.get("/direct-options", async (req: AuthenticatedRequest, re
 
   const customerId = asOptionalString(req.query.customerId);
   if (!customerId) {
+    const q = asOptionalString(req.query.q)?.trim().slice(0, 100);
     const customers = await prisma.customer.findMany({
-      where: { orders: { some: { units: { some: unitWhere } } } },
+      where: { orders: { some: { units: { some: unitWhere } } }, ...(q ? { name: { contains: q, mode: "insensitive" } } : {}) },
       select: { id: true, name: true },
       orderBy: { name: "asc" },
       take: 500,
@@ -503,11 +510,23 @@ serviceReportsRouter.get("/direct-options", async (req: AuthenticatedRequest, re
     select: {
       id: true, serialNo: true, recdModelNo: true, recdUnitName: true, dgSerialNo: true, dgModelNo: true, dgMake: true,
       product: { select: { name: true, model: true } },
-      site: { select: { id: true, companyName: true, address: true, dgModel: true, dgCapacityKva: true, dgMake: true, dgSerialNo: true } },
+      site: {
+        select: {
+          id: true, companyName: true, address: true, dgModel: true, dgCapacityKva: true, dgMake: true, dgSerialNo: true,
+          sitePocName: true, sitePocNumber: true,
+          contacts: { select: { name: true, phone: true, role: true }, orderBy: { createdAt: "asc" } },
+        },
+      },
     },
     orderBy: [{ createdAt: "desc" }, { id: "asc" }],
     take: 300,
   });
+  const customer = units.length
+    ? await prisma.customer.findUnique({
+        where: { id: customerId },
+        select: { id: true, name: true, address: true, contacts: { select: { name: true, phone: true }, orderBy: { createdAt: "asc" }, take: 1 } },
+      })
+    : null;
   const unitIds = units.map((u) => u.id);
   const [tickets, openReports] = unitIds.length === 0
     ? [[], []]
@@ -516,6 +535,7 @@ serviceReportsRouter.get("/direct-options", async (req: AuthenticatedRequest, re
         prisma.serviceReport.findMany({ where: { kind: SERVICE_REPORT_KIND.DIRECT, unitId: { in: unitIds }, status: { in: SERVICE_REPORT_OPEN_STATUSES } }, select: { id: true, reportNumber: true, unitId: true } }),
       ]);
   res.json({
+    customer: customer ? { id: customer.id, name: customer.name, address: customer.address, contact: customer.contacts[0] ?? null } : null,
     units: units.map((u) => ({
       id: u.id,
       serialNo: u.serialNo,
@@ -526,7 +546,13 @@ serviceReportsRouter.get("/direct-options", async (req: AuthenticatedRequest, re
         // The unit's OWN DG details; a unit from before they were per unit falls back to its site's single DG values.
         dgMake: u.dgMake ?? u.site?.dgMake ?? null, dgModelNo: effectiveDgModel(u, u.site), dgSerialNo: u.dgSerialNo ?? u.site?.dgSerialNo ?? null,
       },
-      site: u.site ? { id: u.site.id, name: u.site.companyName, address: u.site.address, dgModel: effectiveDgModel(u, u.site), dgCapacityKva: u.site.dgCapacityKva != null ? Number(u.site.dgCapacityKva) : null } : null,
+      site: u.site
+        ? {
+            id: u.site.id, name: u.site.companyName, address: u.site.address, dgModel: effectiveDgModel(u, u.site), dgCapacityKva: u.site.dgCapacityKva != null ? Number(u.site.dgCapacityKva) : null,
+            poc: u.site.sitePocName?.trim() || u.site.sitePocNumber?.trim() ? { name: u.site.sitePocName, phone: u.site.sitePocNumber } : null,
+            contacts: u.site.contacts,
+          }
+        : null,
       openTicket: tickets.find((t) => t.unitId === u.id) ? { id: tickets.find((t) => t.unitId === u.id)!.id, ticketNumber: tickets.find((t) => t.unitId === u.id)!.ticketNumber } : null,
       openDirectReport: openReports.find((r) => r.unitId === u.id) ?? null,
     })),
@@ -538,7 +564,7 @@ serviceReportsRouter.get("/:id", async (req: AuthenticatedRequest, res) => {
   if (!found) return;
   const { report } = found;
   const [customer, site, unit] = await Promise.all([
-    prisma.customer.findUnique({ where: { id: report.customerId }, select: { name: true } }),
+    prisma.customer.findUnique({ where: { id: report.customerId }, select: { name: true, address: true } }),
     report.siteId ? prisma.site.findUnique({ where: { id: report.siteId }, select: { companyName: true, address: true, dgModel: true, dgCapacityKva: true, dgMake: true, dgSerialNo: true } }) : null,
     report.unitId ? prisma.recdUnit.findUnique({ where: { id: report.unitId }, select: { serialNo: true, recdModelNo: true, recdUnitName: true, dgSerialNo: true, dgModelNo: true, dgMake: true, product: { select: { name: true, model: true } } } }) : null,
   ]);
@@ -550,7 +576,7 @@ serviceReportsRouter.get("/:id", async (req: AuthenticatedRequest, res) => {
       ? { ref: amcRef(report.amcOrder.id), poNo: report.amcOrder.poNo, poDate: dateOnly(report.amcOrder.poDate), location: report.amcOrder.location, visitsPerYear: report.amcOrder.amcFrequencyPerYear }
       : null,
     // The "DG" row shows the selected unit's own DG Model No when it has one, else the site's (see effectiveDgModel) - never both.
-    site: site ? { name: site.companyName, address: site.address, dgModel: effectiveDgModel(unit, site), dgCapacityKva: site.dgCapacityKva } : null,
+    site: site ? { name: site.companyName, address: reportSiteAddress(site, customer), dgModel: effectiveDgModel(unit, site), dgCapacityKva: site.dgCapacityKva } : null,
     // The serial printed on the report is the snapshot taken when it was written; the live unit only supplies the model.
     unit: report.unitId || report.unitSerialNo ? { serialNo: report.unitSerialNo ?? unit?.serialNo ?? null, model: unit?.product ? `${unit.product.name} (${unit.product.model})` : null } : null,
     // The six equipment details of the report's selected unit and site; null (nothing shown) for older reports whose unit and site have none.
@@ -807,7 +833,7 @@ serviceReportsRouter.patch("/:id", async (req: AuthenticatedRequest, res) => {
 /** Everything the PDF needs besides the report row. */
 async function pdfContext(report: ReportRow): Promise<Omit<ServiceReportPdfInput, "signerName" | "signedAt" | "signaturePng" | "contentHash" | "finalState" | "submittedAt">> {
   const [customer, site, unit, engineer] = await Promise.all([
-    prisma.customer.findUnique({ where: { id: report.customerId }, select: { name: true } }),
+    prisma.customer.findUnique({ where: { id: report.customerId }, select: { name: true, address: true } }),
     report.siteId ? prisma.site.findUnique({ where: { id: report.siteId }, select: { companyName: true, address: true, dgModel: true, dgCapacityKva: true, dgMake: true, dgSerialNo: true } }) : null,
     report.unitId ? prisma.recdUnit.findUnique({ where: { id: report.unitId }, select: { serialNo: true, recdModelNo: true, recdUnitName: true, dgSerialNo: true, dgModelNo: true, dgMake: true, product: { select: { name: true, model: true } } } }) : null,
     prisma.user.findUnique({ where: { id: report.createdById }, select: { name: true } }),
@@ -828,7 +854,7 @@ async function pdfContext(report: ReportRow): Promise<Omit<ServiceReportPdfInput
       : null,
     customerName: customer?.name ?? "-",
     siteName: site?.companyName ?? null,
-    siteAddress: site?.address ?? null,
+    siteAddress: reportSiteAddress(site, customer),
     // The serial printed is the one recorded when the report was written (AMC) - not whatever the unit row says today.
     recdSerial: report.unitSerialNo ?? unit?.serialNo ?? null,
     recdModel: unit?.product ? `${unit.product.name} (${unit.product.model})` : null,
@@ -1096,7 +1122,7 @@ serviceReportsRouter.post("/:id/sign", async (req: SigningRequest, res) => {
 /** What the customer is shown and nothing more: no history, no staff-only fields, no file references. Same wording and shape as the staff detail view for these fields. */
 async function signingView(report: ReportRow) {
   const [customer, site, unit] = await Promise.all([
-    prisma.customer.findUnique({ where: { id: report.customerId }, select: { name: true } }),
+    prisma.customer.findUnique({ where: { id: report.customerId }, select: { name: true, address: true } }),
     report.siteId ? prisma.site.findUnique({ where: { id: report.siteId }, select: { companyName: true, address: true, dgModel: true, dgCapacityKva: true, dgMake: true, dgSerialNo: true } }) : null,
     report.unitId ? prisma.recdUnit.findUnique({ where: { id: report.unitId }, select: { serialNo: true, recdModelNo: true, recdUnitName: true, dgSerialNo: true, dgModelNo: true, dgMake: true, product: { select: { name: true, model: true } } } }) : null,
   ]);
@@ -1116,7 +1142,7 @@ async function signingView(report: ReportRow) {
     remarks: report.remarks,
     engineer: { name: report.createdBy?.name ?? "" },
     customerName: customer?.name ?? null,
-    site: site ? { name: site.companyName, address: site.address, dgModel: effectiveDgModel(unit, site), dgCapacityKva: site.dgCapacityKva } : null,
+    site: site ? { name: site.companyName, address: reportSiteAddress(site, customer), dgModel: effectiveDgModel(unit, site), dgCapacityKva: site.dgCapacityKva } : null,
     unit: report.unitId || report.unitSerialNo ? { serialNo: report.unitSerialNo ?? unit?.serialNo ?? null, model: unit?.product ? `${unit.product.name} (${unit.product.model})` : null } : null,
     // The SAME six equipment details, from the same selected unit and site, as the staff detail view and the PDF (null when there are none).
     equipment: reportEquipment({ serialNo: report.unitSerialNo ?? unit?.serialNo ?? null, unit, site }),

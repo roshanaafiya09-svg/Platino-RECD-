@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { SERVICE_REPORT_LIMITS } from "@recd/shared";
@@ -8,11 +8,17 @@ import { api } from "@/lib/apiClient";
 import { apiErrorMessage } from "@/lib/apiError";
 
 interface CustomerOption { id: string; name: string }
+/** The chosen customer's saved details: the address and primary contact entered when the customer was created. */
+interface CustomerDetails { id: string; name: string; address: string | null; contact: { name: string; phone: string | null } | null }
 export interface DirectUnitOption {
   id: string;
   serialNo: string | null;
   model: string;
-  site: { id: string; name: string | null; address: string | null; dgModel: string | null; dgCapacityKva: number | null } | null;
+  site: {
+    id: string; name: string | null; address: string | null; dgModel: string | null; dgCapacityKva: number | null;
+    poc: { name: string | null; phone: string | null } | null;
+    contacts: { name: string; phone: string | null; role: string | null }[];
+  } | null;
   /** The equipment details saved with this unit and its site (typed on the New Order form); null = not entered. */
   equipment: { recdUnit: string | null; recdModelNo: string | null; recdSerialNo: string | null; dgMake: string | null; dgModelNo: string | null; dgSerialNo: string | null };
   openTicket: { id: string; ticketNumber: string } | null;
@@ -24,12 +30,15 @@ const today = () => new Date().toISOString().slice(0, 10);
 /** How a unit reads in the list: the serial, or "Not recorded" when the unit has none yet. */
 export const unitLabel = (u: Pick<DirectUnitOption, "serialNo" | "model">) => `${u.serialNo ?? "Not recorded"} - ${u.model}`;
 
-/** The customer's units grouped by site, one entry per site, labelled by the site's address (the serials are added only when two sites read the same). */
-export function groupBySite(units: DirectUnitOption[]): { siteId: string; label: string; units: DirectUnitOption[] }[] {
+/**
+ * The customer's units grouped by site, one entry per site, labelled by the site's name and address. A site created with an order has no address of its own,
+ * so it reads with the customer's registered address; "No address registered" appears only when neither is saved. The serials are added when two sites read the same.
+ */
+export function groupBySite(units: DirectUnitOption[], customerAddress: string | null): { siteId: string; label: string; units: DirectUnitOption[] }[] {
   const groups = new Map<string, { siteId: string; base: string; units: DirectUnitOption[] }>();
   for (const u of units) {
     if (!u.site) continue;
-    const g = groups.get(u.site.id) ?? { siteId: u.site.id, base: u.site.address?.trim() || u.site.name?.trim() || "Address not recorded", units: [] };
+    const g = groups.get(u.site.id) ?? { siteId: u.site.id, base: [u.site.name?.trim(), u.site.address?.trim() || customerAddress?.trim() || "No address registered"].filter(Boolean).join(" - "), units: [] };
     g.units.push(u);
     groups.set(u.site.id, g);
   }
@@ -51,7 +60,12 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const [customers, setCustomers] = useState<CustomerOption[] | null>(null);
   const [customerId, setCustomerId] = useState("");
+  const [query, setQuery] = useState("");
+  const [listOpen, setListOpen] = useState(false);
+  const [details, setDetails] = useState<CustomerDetails | null>(null);
   const [units, setUnits] = useState<DirectUnitOption[] | null>(null);
+  // The customer whose units were asked for last: a late answer for a previously chosen customer is dropped.
+  const requested = useRef("");
   const [siteId, setSiteId] = useState("");
   const [unitId, setUnitId] = useState("");
   const [form, setForm] = useState({ visitDate: today(), workPerformed: "", findings: "", resolution: "", partsUsed: "", remarks: "" });
@@ -59,25 +73,51 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // The matching customers for what is typed. Once a customer is chosen the box holds their name and nothing is searched.
   useEffect(() => {
-    api<{ customers: CustomerOption[] }>("/service-reports/direct-options")
-      .then((r) => setCustomers(r.customers))
-      .catch((err) => {
-        setCustomers([]);
-        setLoadError(apiErrorMessage(err, "Could not load the customers."));
-      });
-  }, []);
+    if (customerId) return;
+    let stale = false;
+    const q = query.trim();
+    const timer = setTimeout(() => {
+      api<{ customers: CustomerOption[] }>(q ? `/service-reports/direct-options?q=${encodeURIComponent(q)}` : "/service-reports/direct-options")
+        .then((r) => { if (!stale) setCustomers(r.customers); })
+        .catch((err) => {
+          if (stale) return;
+          setCustomers([]);
+          setLoadError(apiErrorMessage(err, "Could not load the customers."));
+        });
+    }, q ? 250 : 0);
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [query, customerId]);
 
-  function chooseCustomer(id: string) {
+  function chooseCustomer(id: string, name: string) {
     setCustomerId(id);
+    setQuery(name);
+    setListOpen(false);
     setSiteId("");
     setUnitId("");
     setUnits(null);
+    setDetails(null);
     setError(null);
+    requested.current = id;
     if (!id) return;
-    api<{ units: DirectUnitOption[] }>(`/service-reports/direct-options?customerId=${encodeURIComponent(id)}`)
-      .then((r) => setUnits(r.units))
+    api<{ customer: CustomerDetails | null; units: DirectUnitOption[] }>(`/service-reports/direct-options?customerId=${encodeURIComponent(id)}`)
+      .then((r) => {
+        if (requested.current !== id) return;
+        setDetails(r.customer);
+        setUnits(r.units);
+        // Only one registered site: it is selected straight away. Several: the user chooses.
+        const sites = groupBySite(r.units, r.customer?.address ?? null);
+        if (sites.length === 1) {
+          setSiteId(sites[0].siteId);
+          setUnitId(sites[0].units.length === 1 ? sites[0].units[0].id : "");
+        }
+      })
       .catch((err) => {
+        if (requested.current !== id) return;
         setUnits([]);
         setLoadError(apiErrorMessage(err, "Could not load the RECD units."));
       });
@@ -85,7 +125,11 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
 
   // Customer -> Address -> unit. Every unit belongs to exactly one site, so the addresses offered are the customer's own sites (one entry per site) and the
   // equipment shown is that of the unit at the chosen site. A site with a single unit selects it; a site with several units asks which one - it never guesses.
-  const siteGroups = groupBySite(units ?? []);
+  const siteGroups = groupBySite(units ?? [], details?.address ?? null);
+  const site = siteGroups.find((g) => g.siteId === siteId)?.units[0].site ?? null;
+  const siteAddress = site?.address?.trim() || null;
+  const address = siteAddress || details?.address?.trim() || null;
+  const person = (name: string | null | undefined, phone: string | null | undefined) => [name?.trim(), phone?.trim() || "No mobile number on file"].filter(Boolean).join(" - ");
   const siteUnits = (units ?? []).filter((u) => u.site?.id === siteId);
   function chooseSite(id: string) {
     setSiteId(id);
@@ -129,11 +173,39 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
       <div className="grid gap-3 sm:grid-cols-2">
         <div>
           <label className="block text-xs font-medium text-gray-500 mb-1">Customer</label>
-          <select required className="field w-full h-10" value={customerId} onChange={(e) => chooseCustomer(e.target.value)} data-testid="direct-customer-select" aria-label="Customer">
-            <option value="">{customers === null ? "Loading customers…" : "Choose a customer…"}</option>
-            {(customers ?? []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-          {customers && customers.length === 0 && !loadError && <p className="mt-1 text-[11px] text-amber-600">There is no customer with an active RECD unit that you may report on.</p>}
+          <div className="relative" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setListOpen(false); }}>
+            <input
+              required className="field w-full h-10" type="text" autoComplete="off" placeholder="Type the customer name…"
+              role="combobox" aria-expanded={listOpen && !customerId} aria-controls="direct-customer-options" aria-autocomplete="list" aria-label="Customer" data-testid="direct-customer-select"
+              value={query}
+              onFocus={() => setListOpen(true)}
+              onChange={(e) => {
+                const typed = e.target.value;
+                // Editing the name drops the previous choice (and its addresses) until a customer is picked from the list again.
+                if (customerId) chooseCustomer("", typed);
+                else setQuery(typed);
+                setListOpen(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setListOpen(false);
+                // Enter in this box must not submit the report.
+                if (e.key === "Enter" && !customerId) e.preventDefault();
+              }}
+            />
+            {listOpen && !customerId && (
+              <ul id="direct-customer-options" role="listbox" className="absolute z-10 mt-1 max-h-60 w-full overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg" data-testid="direct-customer-options">
+                {customers === null && <li className="px-3 py-2 text-sm text-gray-400">Loading customers…</li>}
+                {(customers ?? []).map((c) => (
+                  <li key={c.id} role="option" aria-selected={false}>
+                    <button type="button" className="block w-full px-3 py-2 text-left text-sm text-gray-800 hover:bg-gray-50 focus:bg-gray-50 focus:outline-none" onClick={() => chooseCustomer(c.id, c.name)}>{c.name}</button>
+                  </li>
+                ))}
+                {customers && customers.length === 0 && !loadError && (
+                  <li className="px-3 py-2 text-[11px] text-amber-600">{query.trim() ? "No customer with an active RECD unit that you may report on matches this name." : "There is no customer with an active RECD unit that you may report on."}</li>
+                )}
+              </ul>
+            )}
+          </div>
         </div>
         <div>
           <label className="block text-xs font-medium text-gray-500 mb-1">Address</label>
@@ -144,6 +216,28 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
           {customerId && units && units.length === 0 && <p className="mt-1 text-[11px] text-amber-600">This customer has no active RECD unit at a site you may report on.</p>}
         </div>
       </div>
+
+      {/* What is already saved for the chosen customer and site, read-only. */}
+      {details && site && (
+        <dl className="grid gap-x-3 gap-y-3 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm sm:grid-cols-2" data-testid="direct-customer-details">
+          <div><dt className="text-xs font-medium text-gray-500">Customer name</dt><dd className="text-gray-800 break-words">{details.name}</dd></div>
+          {site.name?.trim() && <div><dt className="text-xs font-medium text-gray-500">Site name</dt><dd className="text-gray-800 break-words">{site.name}</dd></div>}
+          <div className="sm:col-span-2">
+            <dt className="text-xs font-medium text-gray-500">{siteAddress || !address ? "Site address" : "Address (registered with the customer)"}</dt>
+            {address
+              ? <dd className="text-gray-800 whitespace-pre-line break-words" data-testid="direct-address-value">{address}</dd>
+              : <dd className="text-amber-600" data-testid="direct-no-address">No address is registered for this customer or this site.</dd>}
+          </div>
+          {siteAddress && details.address?.trim() && details.address.trim() !== siteAddress && (
+            <div className="sm:col-span-2"><dt className="text-xs font-medium text-gray-500">Customer&apos;s registered address</dt><dd className="text-gray-800 whitespace-pre-line break-words">{details.address}</dd></div>
+          )}
+          {site.poc && <div><dt className="text-xs font-medium text-gray-500">Site contact person</dt><dd className="text-gray-800 break-words">{person(site.poc.name, site.poc.phone)}</dd></div>}
+          {site.contacts.map((c, i) => (
+            <div key={i}><dt className="text-xs font-medium text-gray-500">{c.role?.trim() || "Site contact"}</dt><dd className="text-gray-800 break-words">{person(c.name, c.phone)}</dd></div>
+          ))}
+          {details.contact && <div><dt className="text-xs font-medium text-gray-500">Customer contact person</dt><dd className="text-gray-800 break-words" data-testid="direct-customer-contact">{person(details.contact.name, details.contact.phone)}</dd></div>}
+        </dl>
+      )}
 
       {/* A site with several units: say which one (never guessed). */}
       {siteId && siteUnits.length > 1 && (

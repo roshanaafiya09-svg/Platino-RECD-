@@ -248,6 +248,15 @@ test("direct form: customer first, then the Address (site) and that site's DG; t
   assert.ok(directForm.includes("router.push(`/service-reports/${created.id}`)"), "the draft opens on the existing report screen, where it is submitted");
 });
 
+test("direct form: the customer is found by name, and the saved address and contacts are filled in - a site without its own address reads with the customer's", () => {
+  assert.ok(directForm.includes("/service-reports/direct-options?q=${encodeURIComponent(q)}"), "typing searches the customers by name");
+  assert.match(directForm, /if \(customerId\) chooseCustomer\("", typed\);/, "editing the name drops the chosen customer and its addresses");
+  assert.match(directForm, /if \(requested\.current !== id\) return;/, "a late answer for another customer cannot fill in its addresses");
+  assert.ok(directForm.includes('u.site.address?.trim() || customerAddress?.trim() || "No address registered"'));
+  assert.doesNotMatch(directForm, /Address not recorded/);
+  for (const shown of ["Customer name", "Site name", "Site contact person", "Customer contact person", "No address is registered for this customer or this site."]) assert.ok(directForm.includes(shown), shown);
+});
+
 test("direct form: validation, the open-ticket suggestion and the open-direct-report block", () => {
   assert.match(directForm, /const missing = !customerId \|\| !unitId \|\| !form\.visitDate;/);
   assert.match(directForm, /disabled=\{saving \|\| missing \|\| blocked\}/);

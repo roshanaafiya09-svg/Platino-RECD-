@@ -84,6 +84,25 @@ describe("direct service reports against the real test database", { skip }, () =
     return side;
   }
 
+  /** A customer with the given saved address and contact, plus one order + site + active unit per entry of `sites` (a site has an address only when given one). */
+  async function makeAddressed(tag: string, address: string | null, sites: Array<Record<string, unknown>>) {
+    const customer = await prisma.customer.create({ data: { name: `${PREFIX} ${tag} Addressed`, address } });
+    tracked.customerIds.add(customer.id);
+    const contact = await makeUser(`${tag} person`, "customer", { customerId: customer.id });
+    const siteIds: string[] = [];
+    for (const data of sites) {
+      const order = await prisma.order.create({
+        data: { orderNumber: `${PREFIX}-${tag}-O${++seq}`, customerId: customer.id, productId, quantity: 1, site: { create: { currentStageId: stageId, ...data } } },
+        include: { site: true },
+      });
+      tracked.orderIds.add(order.id);
+      siteIds.push(order.site.id);
+      const unit = await prisma.recdUnit.create({ data: { orderId: order.id, siteId: order.site.id, productId, status: "active" } });
+      tracked.unitIds.add(unit.id);
+    }
+    return { customer, contact, siteIds };
+  }
+
   async function newUnit(side: any, withSerial: boolean, status = "active") {
     const unit = await prisma.recdUnit.create({ data: { serialNo: withSerial ? `${PREFIX}-${side.customer.name.split(" ")[1]}-SN${++seq}` : null, orderId: side.order.id, siteId: side.site.id, productId, status } });
     tracked.unitIds.add(unit.id);
@@ -389,7 +408,9 @@ describe("direct service reports against the real test database", { skip }, () =
       const customers = (await call(who, "GET", "/service-reports/direct-options")).body.customers.map((c: any) => c.id);
       assert.ok(customers.includes(W.A.customer.id), `${who.name}: sees their own scope`);
       assert.ok(!customers.includes(W.B.customer.id), `${who.name}: does not see the other region / vendor`);
-      assert.deepEqual((await call(who, "GET", `/service-reports/direct-options?customerId=${W.B.customer.id}`)).body.units, [], `${who.name}: no units of the other customer`);
+      const other = (await call(who, "GET", `/service-reports/direct-options?customerId=${W.B.customer.id}`)).body;
+      assert.deepEqual(other.units, [], `${who.name}: no units of the other customer`);
+      assert.equal(other.customer, null, `${who.name}: nor its saved address or contact`);
     }
     const all = (await call(W.mgmt, "GET", "/service-reports/direct-options")).body.customers.map((c: any) => c.id);
     assert.ok(all.includes(W.A.customer.id) && all.includes(W.B.customer.id), "management sees every customer with an active unit");
@@ -419,6 +440,60 @@ describe("direct service reports against the real test database", { skip }, () =
     assert.equal(byId[withSerial.id].openDirectReport, null);
     // a ticket on the unit is a SUGGESTION only: it never blocks a direct report
     assert.equal((await createDirect(W.mgmt, side, ticketed)).status, 201);
+  });
+
+  test("options: the customer's saved address and contact come with the units - for one address, several site addresses, and none at all; ?q= finds the customer by name", async () => {
+    const load = async (id: string) => (await call(W.mgmt, "GET", `/service-reports/direct-options?customerId=${id}`)).body;
+
+    const one = await makeAddressed("One", "12 Saved Road, Chennai", [{}]);
+    const oneRes = await load(one.customer.id);
+    assert.deepEqual(oneRes.customer, { id: one.customer.id, name: one.customer.name, address: "12 Saved Road, Chennai", contact: { name: one.contact.name, phone: one.contact.phone } });
+    assert.deepEqual(oneRes.units.map((u: any) => [u.site.id, u.site.address]), [[one.siteIds[0], null]], "the order's site has no address of its own");
+
+    const multi = await makeAddressed("Multi", "Head office, Bengaluru", [
+      { address: "Plot 44, Hosur", sitePocName: "Site Person", sitePocNumber: "9000000001" },
+      { address: "18 Hebbal, Mysuru", contacts: { create: { name: "Gate Office", phone: "9000000002", role: "Security head" } } },
+      {},
+    ]);
+    const multiRes = await load(multi.customer.id);
+    assert.equal(multiRes.customer.address, "Head office, Bengaluru");
+    const bySite = Object.fromEntries(multiRes.units.map((u: any) => [u.site.id, u.site]));
+    assert.deepEqual(Object.keys(bySite).sort(), [...multi.siteIds].sort(), "exactly this customer's own sites");
+    assert.deepEqual(multi.siteIds.map((id) => bySite[id].address), ["Plot 44, Hosur", "18 Hebbal, Mysuru", null]);
+    assert.deepEqual(bySite[multi.siteIds[0]].poc, { name: "Site Person", phone: "9000000001" });
+    assert.deepEqual(bySite[multi.siteIds[1]].contacts, [{ name: "Gate Office", phone: "9000000002", role: "Security head" }]);
+    assert.equal(bySite[multi.siteIds[2]].poc, null);
+
+    const none = await makeAddressed("None", null, [{}]);
+    const noneRes = await load(none.customer.id);
+    assert.deepEqual([noneRes.customer.address, noneRes.units[0].site.address], [null, null]);
+
+    const found = await call(W.mgmt, "GET", `/service-reports/direct-options?q=${encodeURIComponent(`${PREFIX} multi addr`.toLowerCase())}`);
+    assert.deepEqual(found.body.customers, [{ id: multi.customer.id, name: multi.customer.name }]);
+  });
+
+  test("the saved report, the signing view and the signed PDF show the site's own address, else the customer's registered one, else none", async () => {
+    const cases = [
+      { tag: "Fallback", customer: "77 Registered Road", site: {}, shown: "77 Registered Road" },
+      { tag: "Own", customer: "88 Office Road", site: { address: "99 Plant Road" }, shown: "99 Plant Road" },
+      { tag: "Bare", customer: null, site: {}, shown: null },
+    ];
+    for (const c of cases) {
+      const made = await makeAddressed(c.tag, c.customer, [c.site]);
+      const unit = await prisma.recdUnit.findFirstOrThrow({ where: { siteId: made.siteIds[0] } });
+      const r = await awaiting(made, unit);
+      assert.equal((await call(W.mgmt, "GET", `/service-reports/${r.id}`)).body.site.address, c.shown, `${c.tag}: detail`);
+      const started = await startSession(W.mgmt, r);
+      assert.equal(started.status, 200);
+      const view = await fetch(`${base}/service-reports/${r.id}/signing-view`, { headers: { authorization: `Signing ${started.body.signingCredential}` } });
+      assert.equal(view.status, 200);
+      assert.equal(((await view.json()) as any).site.address, c.shown, `${c.tag}: signing view`);
+      assert.equal((await sign(W.mgmt, r)).status, 200);
+      const text = await pdfText((await call(W.mgmt, "GET", `/service-reports/${r.id}/pdf`)).buf);
+      if (c.shown) assert.ok(text.includes(c.shown), `${c.tag}: PDF`);
+      else assert.ok(!text.includes("Road"), `${c.tag}: no address in the PDF`);
+      if (c.tag === "Own") assert.ok(!text.includes("88 Office Road"), "the site's own address wins");
+    }
   });
 
   // ------------------------------------------------------------------------------------------
