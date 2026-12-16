@@ -9,6 +9,7 @@ import { cleanMobile, mobileFieldError } from "@/lib/mobileInput";
 import { canOverrideDuplicatePo, paiseToRupees } from "@recd/shared";
 import { useAuth } from "@/components/AuthContext";
 import { DataTable } from "@/components/DataTable";
+import { EditOrderModal } from "@/components/EditOrderModal";
 import { formatOptionalRupees } from "@/lib/format";
 import { hsnSacLabel, itemRowsProblem, newItemRow, parseQuantity, recordedOrderTotals, resizeUnits, rowAmounts, toOrderItems, totalBaseValue, totalGst, totalNet, totalQuantity, unitEquipmentLines, unitHasData, unitsLostByResize, type ItemRow, type UnitEquipmentLine, type UnitRow } from "@/lib/orderItems";
 
@@ -113,6 +114,8 @@ function OrdersPageInner() {
   const [error, setError] = useState<string | null>(null);
 
   const [open, setOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [newCustomer, setNewCustomer] = useState(false);
@@ -174,6 +177,30 @@ function OrdersPageInner() {
   }
 
   useEffect(load, [canManage]);
+
+  async function deleteOrder(o: OrderRow) {
+    if (!window.confirm(`Delete order ${o.orderNumber}? This also removes its site and cannot be undone.`)) return;
+    setDeletingId(o.id);
+    try {
+      await api(`/orders/${o.id}`, { method: "DELETE" });
+      load();
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : "Failed to delete order");
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  const rowActions = (o: OrderRow) => (
+    <span className="whitespace-nowrap">
+      <button type="button" onClick={() => setEditingId(o.id)} className="mr-3 text-sm font-medium text-blue-600 hover:text-blue-800" data-testid={`order-edit-${o.orderNumber}`}>
+        Edit
+      </button>
+      <button type="button" onClick={() => deleteOrder(o)} disabled={deletingId === o.id} className="text-sm font-medium text-red-600 hover:text-red-800 disabled:opacity-50" data-testid={`order-delete-${o.orderNumber}`}>
+        {deletingId === o.id ? "Deleting…" : "Delete"}
+      </button>
+    </span>
+  );
 
   // Arriving from an order/customer's "Add site" link - prefill and open the modal
   // instead of making the user re-pick the customer from the dropdown.
@@ -322,6 +349,7 @@ function OrdersPageInner() {
               </Link>
             ),
           },
+          ...(canManage ? [{ key: "actions", label: "Actions", alwaysVisible: true, render: rowActions }] : []),
           {
             key: "po",
             label: "PO #",
@@ -426,7 +454,8 @@ function OrdersPageInner() {
               </div>
             ) : (
               filteredOrders.map((o) => (
-                <Link key={o.id} href={`/orders/${o.id}`} className="data-card block" data-testid={`order-card-${o.orderNumber}`}>
+                <div key={o.id} className="data-card">
+                <Link href={`/orders/${o.id}`} className="block" data-testid={`order-card-${o.orderNumber}`}>
                   <div className="flex items-start justify-between gap-3 mb-2">
                     <span className="font-mono text-xs font-semibold text-gray-900">{o.orderNumber}</span>
                     <span className="badge badge-accent">{o.site?.currentStage.label ?? "—"}</span>
@@ -451,11 +480,15 @@ function OrdersPageInner() {
                     <span className="value font-semibold">{formatPaise(recordedOrderTotals(o).net)}</span>
                   </div>
                 </Link>
+                {canManage && <div className="mt-3 flex justify-end border-t border-gray-100 pt-3">{rowActions(o)}</div>}
+                </div>
               ))
             )}
           </div>
         )}
       </DataTable>
+
+      {editingId && <EditOrderModal orderId={editingId} onClose={() => setEditingId(null)} onSaved={() => { setEditingId(null); load(); }} />}
 
       {open && (
         <div className="modal-backdrop" onClick={() => setOpen(false)}>

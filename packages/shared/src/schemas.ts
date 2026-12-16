@@ -121,6 +121,20 @@ const equipmentText = z.string().trim().max(120).optional();
 /** The typed details of ONE unit (same position as its serial in recdSerials): its RECD Model No / RECD Unit and its own DG Serial No / DG Model No / DG Make. */
 export const recdUnitDetailSchema = z.object({ modelNo: equipmentText, unitName: equipmentText, dgSerialNo: equipmentText, dgModelNo: equipmentText, dgMake: equipmentText });
 
+/** Editing an existing order: its PO number and the typed equipment details of its units. A box sent empty clears that value; a unit not sent is not touched. Prices, quantities and serials are not editable here. */
+const editableEquipmentText = z.string().trim().max(120);
+export const updateOrderSchema = z.object({
+  poNumber: z.string().trim().min(1, "PO number is required").max(60).optional(),
+  units: z.array(z.object({
+    id: z.string().min(1),
+    recdUnitName: editableEquipmentText,
+    recdModelNo: editableEquipmentText,
+    dgMake: editableEquipmentText,
+    dgSerialNo: editableEquipmentText,
+    dgModelNo: editableEquipmentText,
+  }).strict()).max(2000).optional(),
+}).strict();
+
 /** DG / RECD capacity of one item row (kVA). */
 const itemCapacityKva = z.number().positive("Capacity must be more than 0").max(100000).optional();
 
