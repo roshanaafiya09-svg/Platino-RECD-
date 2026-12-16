@@ -75,11 +75,11 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // The matching customers for what is typed. Once a customer is chosen the box holds their name and nothing is searched.
+  // The matching customers for what is typed. Once a customer is chosen the box holds their name, and the dropdown lists all customers again so another can be picked.
+  const search = customerId ? "" : query.trim();
   useEffect(() => {
-    if (customerId) return;
     let stale = false;
-    const q = query.trim();
+    const q = search;
     const timer = setTimeout(() => {
       api<{ customers: CustomerOption[] }>(q ? `/service-reports/direct-options?q=${encodeURIComponent(q)}` : "/service-reports/direct-options")
         .then((r) => { if (!stale) setCustomers(r.customers); })
@@ -93,9 +93,11 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
       stale = true;
       clearTimeout(timer);
     };
-  }, [query, customerId]);
+  }, [search]);
 
   function chooseCustomer(id: string, name: string) {
+    // Picking the customer that is already selected changes nothing (the chosen address and unit are kept).
+    if (id && id === customerId) return setListOpen(false);
     setCustomerId(id);
     setQuery(name);
     setListOpen(false);
@@ -177,10 +179,11 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
           <label className="block text-xs font-medium text-gray-500 mb-1">Customer</label>
           <div className="relative" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setListOpen(false); }}>
             <input
-              required className="field w-full h-10" type="text" autoComplete="off" placeholder="Type the customer name…"
-              role="combobox" aria-expanded={listOpen && !customerId} aria-controls="direct-customer-options" aria-autocomplete="list" aria-label="Customer" data-testid="direct-customer-select"
+              required className="field w-full h-10 pr-10" type="text" autoComplete="off" placeholder="Type the customer name…"
+              role="combobox" aria-expanded={listOpen} aria-controls="direct-customer-options" aria-autocomplete="list" aria-label="Customer" data-testid="direct-customer-select"
               value={query}
               onFocus={() => setListOpen(true)}
+              onClick={() => setListOpen(true)}
               onChange={(e) => {
                 const typed = e.target.value;
                 // Editing the name drops the previous choice (and its addresses) until a customer is picked from the list again.
@@ -194,11 +197,24 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
                 if (e.key === "Enter" && !customerId) e.preventDefault();
               }}
             />
-            {listOpen && !customerId && (
+            <button
+              type="button" tabIndex={-1} aria-label="Show customers" data-testid="direct-customer-toggle"
+              className="absolute inset-y-0 right-0 flex w-10 items-center justify-center text-gray-500"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                const input = e.currentTarget.parentElement?.querySelector("input");
+                if (listOpen) return setListOpen(false);
+                input?.focus();
+                setListOpen(true);
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={listOpen ? "rotate-180" : ""}><path d="M6 9l6 6 6-6" /></svg>
+            </button>
+            {listOpen && (
               <ul id="direct-customer-options" role="listbox" className="absolute z-10 mt-1 max-h-60 w-full overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg" data-testid="direct-customer-options">
                 {customers === null && <li className="px-3 py-2 text-sm text-gray-400">Loading customers…</li>}
                 {(customers ?? []).map((c) => (
-                  <li key={c.id} role="option" aria-selected={false}>
+                  <li key={c.id} role="option" aria-selected={c.id === customerId}>
                     <button type="button" className="block w-full px-3 py-2 text-left text-sm text-gray-800 hover:bg-gray-50 focus:bg-gray-50 focus:outline-none" onClick={() => chooseCustomer(c.id, c.name)}>{c.name}</button>
                   </li>
                 ))}
