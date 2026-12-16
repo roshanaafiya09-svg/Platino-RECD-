@@ -460,6 +460,27 @@ function ProductsPageInner() {
               </section>
               )}
 
+              {/* After an item exists, its equipment details can be filled in here (Edit Item). The New Item popup stays the six-field picture. The capacity feeds the KVA column on the order pages. */}
+              {!SHOW_TECHNICAL_DETAILS && editing && (
+              <section className="space-y-3 border-t border-gray-200 pt-4" data-testid="item-equipment-details">
+                <h4 className="text-sm font-bold" style={{ color: "#0f2a66" }}>Equipment details</h4>
+                <div>
+                  <label htmlFor="item-edit-rating" className={LABEL}>Rating spec</label>
+                  <input id="item-edit-rating" placeholder="Rating spec (optional)" className="field w-full" value={form.ratingSpec} onChange={(e) => setForm({ ...form, ratingSpec: e.target.value })} data-testid="item-edit-rating" />
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="item-edit-capacity" className={LABEL}>Capacity (kVA)</label>
+                    <input id="item-edit-capacity" type="number" min={0} step="0.01" placeholder="Capacity (kVA)" className="field w-full" value={form.capacityKva} onChange={(e) => setForm({ ...form, capacityKva: e.target.value })} data-testid="item-edit-capacity" />
+                  </div>
+                  <div>
+                    <label htmlFor="item-edit-warranty" className={LABEL}>Warranty (months)</label>
+                    <input id="item-edit-warranty" type="number" min={0} placeholder="Warranty (months)" title="Default duration for new unit warranties. A unit keeps the duration it was recorded with." className="field w-full" value={form.warrantyMonths} onChange={(e) => setForm({ ...form, warrantyMonths: e.target.value })} data-testid="item-edit-warranty" />
+                  </div>
+                </div>
+              </section>
+              )}
+
               {formError && <p className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2" role="alert" data-testid="item-popup-error">{formError}</p>}
 
               <div className="flex justify-end gap-3 pt-1">

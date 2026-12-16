@@ -77,7 +77,7 @@ test("popup: the existing Model and technical fields are kept, in a labelled 'Te
 
 test("popup: exactly the fields we were told about - nothing is built for the three unlabeled boxes in the screenshot", () => {
   const controls = popup.match(/<(input|select|textarea)\b/g) ?? [];
-  assert.equal(controls.length, 14, "6 design fields + 8 existing technical fields (Model, Rating spec, Capacity, Warranty, Shape, Weight, Dimensions, Silencer Type)");
+  assert.equal(controls.length, 17, "6 design fields + 8 existing technical fields (Model, Rating spec, Capacity, Warranty, Shape, Weight, Dimensions, Silencer Type) + 3 edit-only equipment fields (Rating spec, Capacity, Warranty)");
 });
 
 test("popup: styled here only - the shared modal styling used by other screens is not changed", () => {
@@ -123,4 +123,16 @@ test("TEMPORARY: while the section is hidden a NEW item's Model comes from its I
   for (const f of ["model: p.model,", "warrantyMonths: p.warrantyMonths != null ? String(p.warrantyMonths) : \"\"", "capacityKva: p.capacityKva ?? \"\"", "shape: p.shape ?? \"\"", "silencerType: p.silencerType != null ? String(p.silencerType) : \"\""]) assert.ok(page.includes(f), f);
   // everything else about creating items is unchanged: the API is not touched by this switch
   assert.match(page, /await api\("\/products", \{ method: "POST"/);
+});
+
+test("Edit Item shows Rating spec, Capacity (kVA) and Warranty (so they can be filled in after an item is created); the New Item popup keeps exactly the six picture fields", () => {
+  const at = page.indexOf('data-testid="item-equipment-details"');
+  assert.ok(at > 0, "the equipment section exists");
+  const head = page.slice(page.lastIndexOf("{!SHOW_TECHNICAL_DETAILS &&", at), at);
+  assert.match(head, /\{!SHOW_TECHNICAL_DETAILS && editing && \(/, "only while editing an existing item, and not duplicated when the full technical section is on");
+  const section = page.slice(at, page.indexOf("{formError &&"));
+  for (const needle of ["Rating spec", "Capacity (kVA)", "Warranty (months)", "form.ratingSpec", "form.capacityKva", "form.warrantyMonths"]) assert.ok(section.includes(needle), needle);
+  // Saved through the existing update call, which already sends these three fields
+  assert.match(page, /capacityKva: form\.capacityKva \? parseFloat\(form\.capacityKva\) : undefined,/);
+  assert.match(page, /await api\(`\/products\/\$\{editing\.id\}`, \{ method: "PUT"/);
 });
