@@ -317,12 +317,14 @@ test("Orders list equipment lines: units sit under their own item (never by prod
   assert.equal(legacy.dgModelNo, "OLD-MODEL");
 });
 
-test("Orders list: six equipment columns after Current stage, in the approved order; the list API returns the six fields per unit", () => {
+test("Orders list: five equipment columns after Current stage (KVA and RECD Unit are one column), in the approved order; the list API returns the six fields per unit", () => {
   const stageAt = page.indexOf('key: "stage", label: "Current stage"');
   const colsAt = page.indexOf("...EQUIPMENT_COLUMNS.map(");
   assert.ok(stageAt > 0 && colsAt > stageAt, "the equipment columns come right after Current stage");
   const defs = page.slice(page.indexOf("const EQUIPMENT_COLUMNS"), page.indexOf("/** All RECDs on this order"));
-  const labels = ["KVA", "RECD Unit", "RECD Model No.", "DG Make", "DG Serial No.", "DG Model No."];
+  const labels = ["KVA", "RECD Model No.", "DG Make", "DG Serial No.", "DG Model No."];
+  assert.equal(defs.includes('label: "RECD Unit"'), false, "no separate RECD Unit column");
+  assert.ok(defs.includes('(l.kva === "—" ? l.unitName : l.kva)'), "the typed RECD Unit shows when the item has no kVA");
   const at = labels.map((l) => defs.indexOf(`label: "${l}"`));
   assert.ok(at.every((i) => i > 0) && [...at].sort((a, b) => a - b).join() === at.join(), labels.join(", "));
   assert.equal(defs.includes("RECD Serial No."), false, "no second serial column (RECD serial no. already exists)");

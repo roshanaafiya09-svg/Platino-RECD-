@@ -9,9 +9,9 @@ const read = (p: string) => readFileSync(resolve(__dirname, "../../..", p), "utf
 const page = read("apps/admin-web/src/app/orders/page.tsx");
 const api = read("apps/api/src/routes/orders.ts");
 
-test("Actions column sits before PO # and only exists for manage_orders, on desktop and on the phone cards", () => {
+test("Actions is the last column and only exists for manage_orders, on desktop and on the phone cards", () => {
   const at = page.indexOf('key: "actions", label: "Actions"');
-  assert.ok(at > 0 && at < page.indexOf('key: "po",'));
+  assert.ok(at > page.indexOf("...EQUIPMENT_COLUMNS.map("), "after the equipment columns, at the end of the row");
   assert.match(page, /\.\.\.\(canManage \? \[\{ key: "actions"/);
   assert.match(page, /\{canManage && <div[^>]*>\{rowActions\(o\)\}<\/div>\}/);
 });

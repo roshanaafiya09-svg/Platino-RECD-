@@ -40,10 +40,9 @@ interface OrderRow {
   }[];
 }
 
-/** The six equipment columns of the Orders list: one line per physical unit, in item order; the same units line up across columns. */
+/** The five equipment columns of the Orders list (KVA and RECD Unit are one column: the item's kVA, or the typed RECD Unit when the item has none): one line per physical unit, in item order; the same units line up across columns. */
 const EQUIPMENT_COLUMNS: { key: string; label: string; align?: "right"; pick: (l: UnitEquipmentLine) => string }[] = [
-  { key: "unitKva", label: "KVA", align: "right", pick: (l) => l.kva },
-  { key: "unitName", label: "RECD Unit", pick: (l) => l.unitName },
+  { key: "unitKva", label: "KVA", align: "right", pick: (l) => (l.kva === "—" ? l.unitName : l.kva) },
   { key: "unitModel", label: "RECD Model No.", pick: (l) => l.modelNo },
   { key: "unitDgMake", label: "DG Make", pick: (l) => l.dgMake },
   { key: "unitDgSerial", label: "DG Serial No.", pick: (l) => l.dgSerialNo },
@@ -349,7 +348,6 @@ function OrdersPageInner() {
               </Link>
             ),
           },
-          ...(canManage ? [{ key: "actions", label: "Actions", alwaysVisible: true, render: rowActions }] : []),
           {
             key: "po",
             label: "PO #",
@@ -444,6 +442,7 @@ function OrdersPageInner() {
               );
             },
           })),
+          ...(canManage ? [{ key: "actions", label: "Actions", alwaysVisible: true, render: rowActions }] : []),
         ]}
       >
         {(filteredOrders) => (
