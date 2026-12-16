@@ -10,9 +10,9 @@ import { canOverrideDuplicatePo, paiseToRupees } from "@recd/shared";
 import { useAuth } from "@/components/AuthContext";
 import { DataTable } from "@/components/DataTable";
 import { formatOptionalRupees } from "@/lib/format";
-import { hsnSacLabel, itemRowsProblem, newItemRow, parseQuantity, recordedOrderTotals, resizeUnits, rowAmounts, toOrderItems, totalBaseValue, totalGst, totalNet, totalQuantity, unitHasData, unitsLostByResize, type ItemRow, type UnitRow } from "@/lib/orderItems";
+import { hsnSacLabel, itemRowsProblem, newItemRow, parseQuantity, recordedOrderTotals, resizeUnits, rowAmounts, toOrderItems, totalBaseValue, totalGst, totalNet, totalQuantity, unitEquipmentLines, unitHasData, unitsLostByResize, type ItemRow, type UnitEquipmentLine, type UnitRow } from "@/lib/orderItems";
 
-type ListProduct = { name: string; model: string; hsnSacType?: string | null; hsnSacNo?: string | null };
+type ListProduct = { name: string; model: string; hsnSacType?: string | null; hsnSacNo?: string | null; capacityKva?: string | number | null };
 
 interface OrderRow {
   id: string;
@@ -23,12 +23,31 @@ interface OrderRow {
   gstPercent: string | null;
   customer: { name: string };
   product: ListProduct;
-  lineItems: { value: string | null; gstPercent: string | null; product: ListProduct }[];
-  site: { companyName: string | null; currentStage: { label: string } } | null;
+  lineItems: { id: string; value: string | null; gstPercent: string | null; product: ListProduct }[];
+  site: { companyName: string | null; currentStage: { label: string }; dgMake: string | null; dgModel: string | null; dgSerialNo: string | null } | null;
   poNumber: string | null;
   poDuplicateFlag: boolean;
-  units: { id: string; serialNo: string | null }[];
+  units: {
+    id: string;
+    serialNo: string | null;
+    lineItemId: string | null;
+    recdUnitName: string | null;
+    recdModelNo: string | null;
+    dgMake: string | null;
+    dgSerialNo: string | null;
+    dgModelNo: string | null;
+  }[];
 }
+
+/** The six equipment columns of the Orders list: one line per physical unit, in item order; the same units line up across columns. */
+const EQUIPMENT_COLUMNS: { key: string; label: string; align?: "right"; pick: (l: UnitEquipmentLine) => string }[] = [
+  { key: "unitKva", label: "KVA", align: "right", pick: (l) => l.kva },
+  { key: "unitName", label: "RECD Unit", pick: (l) => l.unitName },
+  { key: "unitModel", label: "RECD Model No.", pick: (l) => l.modelNo },
+  { key: "unitDgMake", label: "DG Make", pick: (l) => l.dgMake },
+  { key: "unitDgSerial", label: "DG Serial No.", pick: (l) => l.dgSerialNo },
+  { key: "unitDgModel", label: "DG Model No.", pick: (l) => l.dgModelNo },
+];
 
 /** All RECDs on this order - the base product plus any extra units added as line items
  * (the "add another RECD unit -> same order" path) - see the identical Sites-page fix. */
@@ -379,6 +398,24 @@ function OrdersPageInner() {
             render: (o) => formatPaise(recordedOrderTotals(o).net),
           },
           { key: "stage", label: "Current stage", className: "min-w-[8rem]", accessor: (o) => o.site?.currentStage.label ?? "" },
+          ...EQUIPMENT_COLUMNS.map((c) => ({
+            key: c.key,
+            label: c.label,
+            align: c.align,
+            className: "min-w-[8rem]",
+            accessorList: (o: OrderRow) => unitEquipmentLines(o).map(c.pick),
+            render: (o: OrderRow) => {
+              const lines = unitEquipmentLines(o);
+              if (lines.length === 0) return <span className="text-gray-400">—</span>;
+              return (
+                <span data-testid={`order-${c.key}-${o.orderNumber}`}>
+                  {lines.map((l, i) => (
+                    <span key={i} className={`block whitespace-nowrap ${i > 0 && l.item !== lines[i - 1].item ? "mt-2" : ""}`}>{c.pick(l)}</span>
+                  ))}
+                </span>
+              );
+            },
+          })),
         ]}
       >
         {(filteredOrders) => (

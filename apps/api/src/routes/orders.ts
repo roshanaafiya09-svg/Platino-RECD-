@@ -18,7 +18,7 @@ ordersRouter.get("/", requirePermission(PERMISSION_KEY.MANAGE_ORDERS), async (re
   const where = req.auth!.customerId ? { customerId: req.auth!.customerId } : {};
   const orders = await prisma.order.findMany({
     where,
-    include: { customer: true, product: true, site: { include: { currentStage: true } }, lineItems: { include: { product: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }, units: { select: { id: true, serialNo: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
+    include: { customer: true, product: true, site: { include: { currentStage: true } }, lineItems: { include: { product: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }, units: { select: { id: true, serialNo: true, lineItemId: true, recdUnitName: true, recdModelNo: true, dgMake: true, dgSerialNo: true, dgModelNo: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
     orderBy: { createdAt: "desc" },
   });
   res.json(orders);

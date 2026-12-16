@@ -142,3 +142,54 @@ export function recordedOrderTotals(order: { itemValue: string | null; gstPercen
 /** The HSN/SAC code of a catalogue product as shown on screen ("HSN 84213990"), or "" when it has none. */
 export const hsnSacLabel = (product: { hsnSacType?: string | null; hsnSacNo?: string | null } | undefined): string =>
   product?.hsnSacNo ? [product.hsnSacType, product.hsnSacNo].filter(Boolean).join(" ") : "";
+
+
+/** One physical unit's equipment details as shown on the Orders list (every value is text; "—" when not saved). */
+export interface UnitEquipmentLine {
+  /** 0 = the order's own first item, 1.. = its extra items, in the order they were entered. */
+  item: number;
+  kva: string;
+  unitName: string;
+  modelNo: string;
+  dgMake: string;
+  dgSerialNo: string;
+  dgModelNo: string;
+}
+
+interface UnitEquipmentOrder {
+  product: { capacityKva?: string | number | null };
+  lineItems: { id: string; product: { capacityKva?: string | number | null } }[];
+  site?: { dgMake?: string | null; dgModel?: string | null; dgSerialNo?: string | null } | null;
+  units: {
+    lineItemId?: string | null;
+    recdUnitName?: string | null;
+    recdModelNo?: string | null;
+    dgMake?: string | null;
+    dgSerialNo?: string | null;
+    dgModelNo?: string | null;
+  }[];
+}
+
+/**
+ * The equipment details of every physical unit of an order, in item order.
+ * A unit belongs to the item it is linked to (lineItemId, NULL = the order's own first item) - never to a product -
+ * and its KVA is that item's product capacity. An older unit saved before DG details were per unit falls back to
+ * its order's single DG values, the same as the Order Details page.
+ */
+export function unitEquipmentLines(order: UnitEquipmentOrder): UnitEquipmentLine[] {
+  const text = (v: string | null | undefined) => (v && v.trim() ? v : "—");
+  return order.units.map((u) => {
+    const at = u.lineItemId ? order.lineItems.findIndex((li) => li.id === u.lineItemId) : -1;
+    const product = at >= 0 ? order.lineItems[at].product : order.product;
+    const kva = Number(product.capacityKva);
+    return {
+      item: at >= 0 ? at + 1 : 0,
+      kva: kva > 0 ? kva.toLocaleString("en-IN") : "—",
+      unitName: text(u.recdUnitName),
+      modelNo: text(u.recdModelNo),
+      dgMake: text(u.dgMake ?? order.site?.dgMake),
+      dgSerialNo: text(u.dgSerialNo ?? order.site?.dgSerialNo),
+      dgModelNo: text(u.dgModelNo ?? order.site?.dgModel),
+    };
+  });
+}

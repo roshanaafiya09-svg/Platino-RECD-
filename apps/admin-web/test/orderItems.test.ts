@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createOrderSchema } from "@recd/shared";
-import { itemRowsProblem, newItemRow, newUnitRow, padTo, parseQuantity, resizeUnits, rowQty, toOrderItems, totalBaseValue, totalGst, totalNet, totalQuantity, rowAmounts, unitHasData, unitsLostByResize, type ItemRow, type UnitRow } from "../src/lib/orderItems";
+import { itemRowsProblem, newItemRow, newUnitRow, padTo, parseQuantity, resizeUnits, rowQty, toOrderItems, totalBaseValue, totalGst, totalNet, totalQuantity, rowAmounts, unitEquipmentLines, unitHasData, unitsLostByResize, type ItemRow, type UnitRow } from "../src/lib/orderItems";
 
 const root = resolve(__dirname, "../../..");
 const read = (p: string) => readFileSync(resolve(root, p), "utf8").replace(/\r\n/g, "\n");
@@ -286,4 +286,48 @@ test("Order Details: the six equipment columns are part of the EXISTING items ta
   assert.match(box, /order-detail-item-unit-rate-/);
   assert.match(box, /order-detail-item-net-amount-/);
   assert.match(box, /overflow-x-auto/, "scrolls inside the card");
+});
+
+test("Orders list equipment lines: units sit under their own item (never by product), KVA is that item's product capacity, blanks are \"—\"", () => {
+  const order = {
+    product: { capacityKva: "2000" },
+    // Two extra items that use the SAME product as the first item: they must still be told apart by their line item id
+    lineItems: [{ id: "L1", product: { capacityKva: "1500" } }, { id: "L2", product: { capacityKva: "2000" } }],
+    site: null,
+    units: [
+      { lineItemId: null, recdUnitName: "U-1.1", recdModelNo: "M-1.1", dgMake: "K-1.1", dgSerialNo: "S-1.1", dgModelNo: "D-1.1" },
+      { lineItemId: null, recdUnitName: "", recdModelNo: "M-1.2", dgMake: null, dgSerialNo: null, dgModelNo: null },
+      { lineItemId: "L1", recdUnitName: null, recdModelNo: null, dgMake: null, dgSerialNo: null, dgModelNo: null },
+      { lineItemId: "L2", recdUnitName: "U-3.1", recdModelNo: "M-3.1", dgMake: "K-3.1", dgSerialNo: "S-3.1", dgModelNo: "D-3.1" },
+    ],
+  };
+  const lines = unitEquipmentLines(order);
+  assert.deepEqual(lines.map((l) => l.item), [0, 0, 1, 2], "item 1 = no line item; later items by their own line item id");
+  assert.deepEqual(lines.map((l) => l.kva), ["2,000", "2,000", "1,500", "2,000"]);
+  assert.deepEqual(lines[0], { item: 0, kva: "2,000", unitName: "U-1.1", modelNo: "M-1.1", dgMake: "K-1.1", dgSerialNo: "S-1.1", dgModelNo: "D-1.1" });
+  assert.deepEqual(lines[1], { item: 0, kva: "2,000", unitName: "—", modelNo: "M-1.2", dgMake: "—", dgSerialNo: "—", dgModelNo: "—" }, "each of the six fields is shown independently");
+  assert.deepEqual(lines[2], { item: 1, kva: "1,500", unitName: "—", modelNo: "—", dgMake: "—", dgSerialNo: "—", dgModelNo: "—" }, "a fully blank unit still has its line");
+  assert.equal(lines[3].unitName, "U-3.1");
+  assert.deepEqual(unitEquipmentLines({ ...order, units: [] }), [], "no units: no lines");
+  assert.equal(unitEquipmentLines({ ...order, product: { capacityKva: null }, units: [order.units[0]] })[0].kva, "—", "no product capacity: —");
+  // An older unit with no DG values of its own falls back to its order's single DG values (same as Order Details)
+  const legacy = unitEquipmentLines({ ...order, site: { dgMake: "OLD-MAKE", dgModel: "OLD-MODEL", dgSerialNo: "OLD-SN" }, units: [order.units[1]] })[0];
+  assert.equal(legacy.dgMake, "OLD-MAKE");
+  assert.equal(legacy.dgSerialNo, "OLD-SN");
+  assert.equal(legacy.dgModelNo, "OLD-MODEL");
+});
+
+test("Orders list: six equipment columns after Current stage, in the approved order; the list API returns the six fields per unit", () => {
+  const stageAt = page.indexOf('key: "stage", label: "Current stage"');
+  const colsAt = page.indexOf("...EQUIPMENT_COLUMNS.map(");
+  assert.ok(stageAt > 0 && colsAt > stageAt, "the equipment columns come right after Current stage");
+  const defs = page.slice(page.indexOf("const EQUIPMENT_COLUMNS"), page.indexOf("/** All RECDs on this order"));
+  const labels = ["KVA", "RECD Unit", "RECD Model No.", "DG Make", "DG Serial No.", "DG Model No."];
+  const at = labels.map((l) => defs.indexOf(`label: "${l}"`));
+  assert.ok(at.every((i) => i > 0) && [...at].sort((a, b) => a - b).join() === at.join(), labels.join(", "));
+  assert.equal(defs.includes("RECD Serial No."), false, "no second serial column (RECD serial no. already exists)");
+  assert.match(page, /accessorList: \(o: OrderRow\) => unitEquipmentLines\(o\)\.map\(c\.pick\)/, "filters and print use the same values");
+  const api = read("apps/api/src/routes/orders.ts");
+  const select = api.slice(api.indexOf("units: { select: { id: true, serialNo: true"), api.indexOf("orderBy: { createdAt: \"desc\" }"));
+  for (const f of ["lineItemId", "recdUnitName", "recdModelNo", "dgMake", "dgSerialNo", "dgModelNo"]) assert.ok(select.includes(`${f}: true`), `the orders list returns ${f}`);
 });
