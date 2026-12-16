@@ -14,6 +14,8 @@ export interface DirectUnitOption {
   id: string;
   serialNo: string | null;
   model: string;
+  /** The unit's saved capacity in kVA (from its item, order or site); null = none saved. */
+  kva: number | null;
   site: {
     id: string; name: string | null; address: string | null; dgModel: string | null; dgCapacityKva: number | null;
     poc: { name: string | null; phone: string | null } | null;
@@ -253,7 +255,7 @@ export default function DirectReportForm({ onClose }: { onClose: () => void }) {
       {/* The six equipment details of the SELECTED site / unit, read-only (they come from the saved order; staff do not retype them). Empty ones keep the placeholder wording. */}
       <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 xl:grid-cols-6" role="group" aria-label="Equipment details" data-testid="direct-equipment">
         {([
-          ["RECD Unit", unit?.equipment.recdUnit, "Select RECD Unit", "recd-unit"],
+          ["KVA", unit?.kva?.toLocaleString("en-IN"), unit ? "Not recorded" : "KVA", "kva"],
           ["RECD Model No", unit?.equipment.recdModelNo, "Enter RECD Model No", "recd-model"],
           ["RECD Serial No", unit?.equipment.recdSerialNo, "Enter RECD Serial No", "recd-serial"],
           ["DG Make", unit?.equipment.dgMake, "Select DG Make", "dg-make"],

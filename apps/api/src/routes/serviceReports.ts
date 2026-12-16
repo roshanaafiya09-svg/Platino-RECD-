@@ -509,7 +509,9 @@ serviceReportsRouter.get("/direct-options", async (req: AuthenticatedRequest, re
     where: { ...unitWhere, order: { customerId } },
     select: {
       id: true, serialNo: true, recdModelNo: true, recdUnitName: true, dgSerialNo: true, dgModelNo: true, dgMake: true,
-      product: { select: { name: true, model: true } },
+      product: { select: { name: true, model: true, capacityKva: true } },
+      lineItem: { select: { capacityKva: true } },
+      order: { select: { capacityKva: true } },
       site: {
         select: {
           id: true, companyName: true, address: true, dgModel: true, dgCapacityKva: true, dgMake: true, dgSerialNo: true,
@@ -540,6 +542,8 @@ serviceReportsRouter.get("/direct-options", async (req: AuthenticatedRequest, re
       id: u.id,
       serialNo: u.serialNo,
       model: `${u.product.name} (${u.product.model})`,
+      // The unit's saved kVA: its item's capacity, else the capacity recorded on its order row, else the site's DG capacity.
+      kva: [u.product.capacityKva, u.lineItem ? u.lineItem.capacityKva : u.order.capacityKva, u.site?.dgCapacityKva].map(Number).find((n) => n > 0) ?? null,
       // The equipment details saved with THIS unit (and its site), exactly as typed on the New Order form; null = not entered.
       equipment: {
         recdUnit: u.recdUnitName, recdModelNo: u.recdModelNo, recdSerialNo: u.serialNo,

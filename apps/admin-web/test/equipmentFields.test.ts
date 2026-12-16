@@ -46,16 +46,17 @@ test("Service Report form: Customer | Address first, then the six equipment deta
 
 test("Service Report form: the six details, in the reference order, as read-only boxes with the reference placeholders (no inputs, nothing to type)", () => {
   const eq = report.slice(report.indexOf('data-testid="direct-equipment"'), report.indexOf("{unit?.openTicket"));
-  const labels = ['"RECD Unit"', '"RECD Model No"', '"RECD Serial No"', '"DG Make"', '"DG Serial No"', '"DG Model No"'].map((l) => eq.indexOf(l));
+  const labels = ['"KVA"', '"RECD Model No"', '"RECD Serial No"', '"DG Make"', '"DG Serial No"', '"DG Model No"'].map((l) => eq.indexOf(l));
   assert.ok(labels.every((i) => i > 0), `labels: ${labels}`);
-  assert.deepEqual([...labels].sort((x, y) => x - y), labels, "RECD Unit, RECD Model No, RECD Serial No, DG Make, DG Serial No, DG Model No");
-  for (const ph of ["Select RECD Unit", "Enter RECD Model No", "Enter RECD Serial No", "Select DG Make", "Enter DG Serial No", "Enter DG Model No"]) assert.ok(eq.includes(ph), ph);
+  assert.deepEqual([...labels].sort((x, y) => x - y), labels, "KVA, RECD Model No, RECD Serial No, DG Make, DG Serial No, DG Model No");
+  for (const ph of ["Not recorded", "Enter RECD Model No", "Enter RECD Serial No", "Select DG Make", "Enter DG Serial No", "Enter DG Model No"]) assert.ok(eq.includes(ph), ph);
   assert.equal((eq.match(/<(input|select|textarea)\b/g) ?? []).length, 0, "read-only");
   assert.match(report, /grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 xl:grid-cols-6" role="group" aria-label="Equipment details"/, "one row of six on a wide screen");
   assert.ok(report.includes("grid grid-cols-2 gap-x-3"), "two columns on a phone, so nothing overflows");
   assert.match(eq, /h-10 flex items-center[^"]*overflow-hidden/, "every box is as tall as the dropdowns and never wraps");
   assert.ok(eq.includes("truncate"), "a long placeholder or value ends in an ellipsis instead of wrapping");
-  assert.ok(eq.includes("unit?.equipment.recdUnit") && eq.includes("unit?.equipment.dgModelNo"), "the values come from the selected unit, not hardcoded");
+  assert.ok(eq.includes("unit?.kva") && eq.includes("unit?.equipment.dgModelNo"), "the values come from the selected unit, not hardcoded");
+  assert.equal(eq.includes("RECD Unit"), false, "KVA replaced the RECD Unit box");
 });
 
 test("Service Report form: the Address is a dropdown of the customer's own sites; the unit follows from it and is only asked when the site has several", () => {

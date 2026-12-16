@@ -333,6 +333,24 @@ describe("equipment details (New Order form -> Service Report form) against the 
     assert.deepEqual(entry.equipment, { recdUnit: null, recdModelNo: null, recdSerialNo: u.serialNo, dgMake: null, dgModelNo: null, dgSerialNo: null });
   });
 
+  test("Service Report options: KVA comes from the unit's item, else its order row, else its site; none saved = null", async () => {
+    const o = await order(custA);
+    assert.equal(o.status, 201);
+    const [u] = await unitsOf(o.body.id);
+    const kva = async () => (await options(custA)).find((x) => x.id === u.id).kva;
+    assert.equal(await kva(), null);
+    await prisma.site.update({ where: { orderId: o.body.id }, data: { dgCapacityKva: 125 } });
+    assert.equal(await kva(), 125);
+    await prisma.order.update({ where: { id: o.body.id }, data: { capacityKva: 82.5 } });
+    assert.equal(await kva(), 82.5);
+    await prisma.product.update({ where: { id: productId }, data: { capacityKva: 250 } });
+    try {
+      assert.equal(await kva(), 250);
+    } finally {
+      await prisma.product.update({ where: { id: productId }, data: { capacityKva: null } });
+    }
+  });
+
   test("saving a Service Report keeps the chosen customer / site / unit / serial and changes no equipment value or any other customer's rows", async () => {
     const [serial] = [sn("RPT")];
     const o = await order(custA, { recdSerials: [serial], recdUnitDetails: [{ modelNo: "R-MODEL", unitName: "R-UNIT" }], dgSerialNo: "R-DG", dgModel: "R-DGM", dgMake: "R-MAKE" });
