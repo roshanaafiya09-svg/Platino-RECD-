@@ -14,12 +14,14 @@ const report = read("apps/admin-web/src/app/service-reports/DirectReportForm.tsx
 const block = orders.slice(orders.indexOf('data-testid="order-equipment"'), orders.indexOf("Planned exhaust hookup"));
 
 test("New Order: every item has its own unit table - one line per unit, five optional text boxes each (RECD serial, RECD model, DG make, DG serial, DG model)", () => {
-  assert.match(orders, /\{items\.map\(\(r, ri\) => \{/, "rendered once per item, not once for the whole order");
-  assert.match(block, /\{r\.units\.map\(\(u, ui\) => \(/, "and once per unit of that item");
-  assert.equal((block.match(/<input\b/g) ?? []).length, 1, "a single input element, repeated by the column list");
-  assert.equal((block.match(/<select\b/g) ?? []).length, 0, "no dropdown among the equipment fields");
-  assert.equal(/\brequired\b/.test(block), false, "nothing in the table is mandatory");
-  for (const v of ["value={u[field]}", "setUnit(r.key, ui, { [field]: e.target.value })", "order-unit-${ri}-${ui}-${testId}"]) assert.ok(block.includes(v), v);
+  const table = read("apps/admin-web/src/components/UnitEquipmentTable.tsx");
+  assert.match(orders, /\{items\.map\(\(r, ri\) => \(\s*<UnitEquipmentTable/, "rendered once per item, not once for the whole order");
+  assert.match(table, /\{units\.map\(\(u, ui\) => \(/, "and once per unit of that item");
+  assert.equal((table.match(/<input\b/g) ?? []).length, 1, "a single input element, repeated by the column list");
+  assert.equal((table.match(/<select\b/g) ?? []).length, 0, "no dropdown among the equipment fields");
+  assert.equal(/\brequired\b/.test(table), false, "nothing in the table is mandatory");
+  for (const v of ["value={u[field]}", "onChange(ui, { [field]: e.target.value })", "-unit-${ri}-${ui}-${testId}"]) assert.ok(table.includes(v), v);
+  assert.ok(orders.includes("onChange={(ui, patch) => setUnit(r.key, ui, patch)}"));
   assert.equal(/form\.dg(Serial|Model|Make)/.test(orders), false, "no order-wide DG state: DG details are not shared between items");
   assert.match(orders, /Planned exhaust hookup<\/label>\s*<select className="field w-full" value=\{form\.plannedExhaustHookupType\}/);
 });

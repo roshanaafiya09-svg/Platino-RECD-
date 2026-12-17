@@ -49,6 +49,12 @@ export const resizeUnits = (units: UnitRow[], n: number): UnitRow[] =>
 /** How many units that hold typed details would be discarded by resizing to `n`. */
 export const unitsLostByResize = (units: UnitRow[], n: number): number => units.slice(n).filter(unitHasData).length;
 
+/** The problem with serials typed for one order, or null: the same serial may not appear twice (ignoring case); blanks are fine. Used by New Order and Edit Order. */
+export const duplicateSerialProblem = (units: Pick<UnitRow, "serial">[]): string | null => {
+  const upper = units.map((u) => u.serial.trim().toUpperCase()).filter(Boolean);
+  return new Set(upper).size !== upper.length ? "The same serial number is entered twice" : null;
+};
+
 /** Total quantity of the order: the quantities of all rows added together. */
 export const totalQuantity = (rows: Pick<ItemRow, "quantity">[]) => rows.reduce((sum, r) => sum + rowQty(r), 0);
 
@@ -80,9 +86,7 @@ export function itemRowsProblem(rows: ItemRow[], firstProductId: string): string
     if (!isAmount(r.unitRate)) return `${label}: enter the unit rate (₹) - 0 or more, at most two decimals`;
     if (!isPercent(r.gstPercent)) return `${label}: enter the GST % - from 0 to 100, at most two decimals (type 0 for no GST)`;
   }
-  const upper = rows.flatMap((r) => resizeUnits(r.units, rowQty(r)).map((u) => u.serial.trim().toUpperCase())).filter(Boolean);
-  if (new Set(upper).size !== upper.length) return "The same serial number is entered twice";
-  return null;
+  return duplicateSerialProblem(rows.flatMap((r) => resizeUnits(r.units, rowQty(r))));
 }
 
 export interface OrderItemPayload {

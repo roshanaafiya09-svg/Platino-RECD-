@@ -33,7 +33,7 @@ test("Edit endpoint requires manage_orders, applies the duplicate-PO rule and sc
 test("Edit covers customer, dates, items and serials; totals and unknown fields cannot be sent", () => {
   for (const ok of [{ customerId: "x" }, { poDate: null }, { orderDate: "2026-11-02T00:00:00.000Z" }, { items: [{ id: null, quantity: 2, unitRate: 10, gstPercent: 18 }] }]) assert.equal(updateOrderSchema.safeParse(ok).success, true);
   for (const extra of [{ value: 1 }, { quantity: 2 }, { orderNumber: "x" }, { items: [{ id: null, value: 5 }] }]) assert.equal(updateOrderSchema.safeParse(extra).success, false);
-  for (const field of ["order-edit-customer", "order-edit-po-date", "order-edit-order-date", "order-edit-exhaust", "-product", "-quantity", "-rate", "-gst", "-serialNo", "order-edit-serial-reason"]) assert.ok(modal.includes(field), field);
+  for (const field of ["order-edit-customer", "order-edit-po-date", "order-edit-order-date", "order-edit-exhaust", "-product", "-quantity", "-rate", "-gst", "<UnitEquipmentTable", "order-edit-serial-reason"]) assert.ok(modal.includes(field), field);
   const unit = { id: "u", recdUnitName: "", recdModelNo: "", dgMake: "", dgSerialNo: "", dgModelNo: "" };
   assert.equal(updateOrderSchema.safeParse({ units: [unit] }).success, true);
   assert.equal(updateOrderSchema.safeParse({ units: [{ ...unit, serialNo: "SN-1" }] }).success, true);

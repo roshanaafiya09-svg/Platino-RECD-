@@ -170,16 +170,18 @@ export const updateOrderSchema = z.object({
     quantity: z.number().int().positive().max(MAX_ORDER_ITEM_QUANTITY).optional(),
     unitRate: unitRateAmount.optional(),
     gstPercent: gstPercentValue.optional(),
+    /** Units to add to this item, up to its quantity: each with its own serial ("" = pending) and equipment details, as on a new order. */
+    newUnits: z.array(recdUnitDetailSchema.extend({ serialNo: optionalRecdSerialSchema.optional() }).strict()).max(MAX_ORDER_ITEM_QUANTITY).optional(),
   }).strict()).max(31).optional(),
   units: z.array(z.object({
     id: z.string().min(1),
     serialNo: recdSerialSchema.optional(),
     expectedSerialNo: z.string().optional(),
-    recdUnitName: editableEquipmentText,
-    recdModelNo: editableEquipmentText,
-    dgMake: editableEquipmentText,
-    dgSerialNo: editableEquipmentText,
-    dgModelNo: editableEquipmentText,
+    recdUnitName: editableEquipmentText.optional(),
+    recdModelNo: editableEquipmentText.optional(),
+    dgMake: editableEquipmentText.optional(),
+    dgSerialNo: editableEquipmentText.optional(),
+    dgModelNo: editableEquipmentText.optional(),
   }).strict()).max(2000).optional(),
 }).strict();
 export type UpdateOrderInput = z.infer<typeof updateOrderSchema>;

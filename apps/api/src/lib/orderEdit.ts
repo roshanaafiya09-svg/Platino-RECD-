@@ -88,10 +88,12 @@ export async function editOrder(orderId: string, input: UpdateOrderInput, actor:
         }
 
         const quantity = item.quantity ?? current.quantity;
-        if (quantity !== current.quantity) {
+        const newUnits = item.newUnits ?? [];
+        if (quantity !== current.quantity || newUnits.length) {
           const existing = await tx.recdUnit.findMany({ where: inItem, select: { id: true, serialNo: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
           const surplus = existing.length - quantity;
-          if (surplus > 0) {
+          if (newUnits.length > Math.max(0, -surplus)) refuse("There are more equipment rows than the quantity of this item. Nothing was saved.", 400);
+          if (surplus > 0 && quantity !== current.quantity) {
             // Only units with no serial number are removed, newest first.
             const removable = existing.filter((u) => !u.serialNo).slice(0, surplus).map((u) => u.id);
             if (removable.length < surplus) refuse(`The quantity cannot go below ${existing.length - removable.length}: those units already have a serial number. Nothing was saved.`);
@@ -99,9 +101,21 @@ export async function editOrder(orderId: string, input: UpdateOrderInput, actor:
             if (ties.length) refuse(`The quantity cannot be reduced - a unit that would be removed has ${ties.join(", ")}. Nothing was saved.`);
             await tx.recdUnit.deleteMany({ where: { id: { in: removable } } });
           } else if (surplus < 0) {
+            const serials = newUnits.map((u) => u.serialNo).filter((s): s is string => !!s);
+            if (new Set(serials).size !== serials.length) refuse("The same serial number is entered twice", 400);
+            const taken = serials.length ? await tx.recdUnit.findMany({ where: { serialNo: { in: serials } }, select: { serialNo: true } }) : [];
+            if (taken.length) refuse(takenSerialsMessage(taken.map((u) => u.serialNo!)));
             const base = Date.now();
             await tx.recdUnit.createMany({
-              data: Array.from({ length: -surplus }, (_, i) => ({ orderId, siteId: order.site?.id, productId, lineItemId: item.id, createdAt: new Date(base + i) })),
+              // One unit per missing place: first the rows typed in the form, then blank "serial pending" ones.
+              data: Array.from({ length: -surplus }, (_, i) => {
+                const d = newUnits[i];
+                return {
+                  orderId, siteId: order.site?.id, productId, lineItemId: item.id, createdAt: new Date(base + i),
+                  serialNo: d?.serialNo || null, recdUnitName: d?.unitName || null, recdModelNo: d?.modelNo || null,
+                  dgSerialNo: d?.dgSerialNo || null, dgModelNo: d?.dgModelNo || null, dgMake: d?.dgMake || null,
+                };
+              }),
             });
           }
         }

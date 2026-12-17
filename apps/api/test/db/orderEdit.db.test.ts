@@ -160,6 +160,36 @@ describe("editing an order against the real test database", { skip }, () => {
     assert.equal((await load(two)).units.length, 2);
   });
 
+  test("raising the quantity saves each added unit's own serial and equipment details; rows left out are pending", async () => {
+    const first = sn("S");
+    const id = await order([first]);
+    const before = (await load(id)).units[0];
+    const added = sn("ADD").toUpperCase();
+    assert.equal((await edit(id, { items: [{ id: null, quantity: 3, newUnits: [{ serialNo: added, modelNo: "M-2", dgMake: "Cummins", dgSerialNo: "DGS-2", dgModelNo: "DGM-2" }] }] })).status, 204);
+    const o = await load(id);
+    assert.deepEqual(o.units.map((u: any) => [u.serialNo, u.recdModelNo, u.dgMake, u.dgSerialNo, u.dgModelNo]), [[first.toUpperCase(), null, null, null, null], [added, "M-2", "Cummins", "DGS-2", "DGM-2"], [null, null, null, null, null]]);
+    assert.equal(o.units[0].id, before.id);
+  });
+
+  test("added units: more rows than the quantity, or a serial already in use, save nothing", async () => {
+    const taken = sn("S");
+    await order([taken]);
+    const id = await order([sn("S")]);
+    assert.equal((await edit(id, { items: [{ id: null, newUnits: [{ dgMake: "x" }] }] })).status, 400);
+    assert.equal((await edit(id, { items: [{ id: null, quantity: 2, newUnits: [{ serialNo: taken }] }] })).status, 409);
+    const o = await load(id);
+    assert.deepEqual([o.quantity, o.units.length], [1, 1]);
+  });
+
+  test("only the equipment boxes that are sent change; the unit's other saved values stay", async () => {
+    const id = await order([sn("S")]);
+    const unit = (await load(id)).units[0];
+    await prisma.recdUnit.update({ where: { id: unit.id }, data: { recdUnitName: "Old name", recdModelNo: "M-1", dgMake: "Kirloskar" } });
+    assert.equal((await edit(id, { units: [{ id: unit.id, dgMake: "Cummins" }] })).status, 204);
+    const u = (await load(id)).units[0];
+    assert.deepEqual([u.recdUnitName, u.recdModelNo, u.dgMake, u.serialNo], ["Old name", "M-1", "Cummins", unit.serialNo]);
+  });
+
   test("serials: a pending one is filled in; a saved one needs an administrator and a reason, and the change is logged", async () => {
     const id = await order([""]);
     const unit = (await load(id)).units[0];

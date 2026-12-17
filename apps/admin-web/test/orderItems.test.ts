@@ -112,22 +112,26 @@ test("New Order form: saving sends ONE request - row 1 as the order's own item a
   assert.match(page, /setItems\(\[newItemRow\(1\)\]\);/, "the form is reset to one empty row after saving");
 });
 
-test("New Order form: one unit table per item, one line per unit of THAT item's quantity, in the approved column order", () => {
-  assert.match(page, /\{items\.map\(\(r, ri\) => \{/);
-  assert.match(page, /data-testid=\{`order-item-section-\$\{ri\}`\}/);
-  assert.match(page, /\{r\.units\.map\(\(u, ui\) => \(/, "the lines come from the item's own units, never from the order total");
-  const head = page.slice(page.indexOf("order-unit-table-"), page.indexOf("<tbody>", page.indexOf("order-unit-table-")));
-  const at = [">KVA<", "cols.map(([, label])"].map((h) => head.indexOf(h));
+test("New Order and Edit Order render the SAME unit table: one per item, one line per unit of THAT item's quantity, in the approved column order", () => {
+  const table = read("apps/admin-web/src/components/UnitEquipmentTable.tsx");
+  const modal = read("apps/admin-web/src/components/EditOrderModal.tsx");
+  assert.match(page, /\{items\.map\(\(r, ri\) => \(\s*<UnitEquipmentTable/);
+  assert.match(page, /units=\{r\.units\}/, "the lines come from the item's own units, never from the order total");
+  assert.match(modal, /<UnitEquipmentTable[\s\S]{0,250}units=\{r\.units\}/);
+  for (const src of [page, modal]) assert.equal(/<th[^>]*>(KVA|DG Make)<\/th>/.test(src), false, "neither form draws a unit table of its own");
+  assert.equal(/Unit \{n \+ 1\}/.test(modal), false, "no stacked Unit 1, Unit 2 sections");
+  assert.match(table, /units\.map\(\(u, ui\) => \(/);
+  const head = table.slice(table.indexOf("<thead>"), table.indexOf("<tbody>"));
+  const at = [">KVA<", "COLS.map(([, label])"].map((h) => head.indexOf(h));
   assert.ok(at.every((i) => i > 0) && [...at].sort((a, b) => a - b).join() === at.join(), "KVA, then the five detail columns");
   assert.equal(head.includes("S.No"), false, "no S.No column in the unit table");
-  assert.equal(/\{ui \+ 1\}<\/td>/.test(page), false, "no row-number cell in the unit table");
-  const cols = page.slice(page.indexOf("const cols = ["), page.indexOf("] as const;", page.indexOf("const cols = [")));
+  const cols = table.slice(table.indexOf("const COLS = ["), table.indexOf("] as const;"));
   const labels = ["RECD Serial No.", "RECD Model No.", "DG Make", "DG Serial No.", "DG Model No."].map((l) => cols.indexOf(`"${l}"`));
   assert.ok(labels.every((i) => i > 0) && [...labels].sort((a, b) => a - b).join() === labels.join(), "RECD Serial, RECD Model, DG Make, DG Serial, DG Model");
-  assert.equal(cols.includes("RECD Unit"), false, "no RECD Unit box on New Order: KVA covers it");
-  assert.match(page, /className="overflow-x-auto"[\s\S]*min-w-\[900px\]/, "scrolls inside the card on narrow screens");
-  assert.match(page, /Number\(product\?\.capacityKva\)/, "KVA comes from the product's catalogue capacity");
-  assert.match(page, /kva > 0 \? kva\.toLocaleString\("en-IN"\) : "—"/, "no capacity shows a dash");
+  assert.equal(cols.includes("RECD Unit"), false, "no RECD Unit box: KVA covers it");
+  assert.match(table, /className="overflow-x-auto"[\s\S]*min-w-\[900px\]/, "scrolls inside the card on narrow screens");
+  assert.match(table, /Number\(product\?\.capacityKva\)/, "KVA comes from the product's catalogue capacity");
+  assert.match(table, /kva > 0 \? kva\.toLocaleString\("en-IN"\) : "—"/, "no capacity shows a dash");
   assert.equal(/capacityKva: /.test(page.slice(page.indexOf("api(\"/orders\", {"), page.indexOf("setOpen(false)"))), false, "the order request does not carry a second capacity");
 });
 
