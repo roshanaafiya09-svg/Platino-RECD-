@@ -957,6 +957,8 @@ model RecdUnit {
   dgSerialNo     String?
   dgModelNo      String?
   dgMake         String?
+  /// KVA of THIS physical unit, typed on the order form. Null = not entered: displays then fall back to the item's catalogue capacity.
+  kva            Decimal?       @db.Decimal(10, 2)
   createdAt  DateTime       @default(now())
   updatedAt  DateTime       @updatedAt
 

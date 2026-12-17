@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createOrderSchema } from "@recd/shared";
-import { itemRowsProblem, newItemRow, newUnitRow, padTo, parseQuantity, resizeUnits, rowQty, toOrderItems, totalBaseValue, totalGst, totalNet, totalQuantity, rowAmounts, unitEquipmentLines, unitHasData, unitsLostByResize, type ItemRow, type UnitRow } from "../src/lib/orderItems";
+import { itemRowsProblem, newItemRow, newUnitRow, padTo, parseQuantity, resizeUnits, rowQty, toOrderItems, totalBaseValue, totalGst, totalNet, totalQuantity, rowAmounts, unitEquipmentLines, unitHasData, unitsLostByResize, unitKvaProblem, type ItemRow, type UnitRow } from "../src/lib/orderItems";
 
 const root = resolve(__dirname, "../../..");
 const read = (p: string) => readFileSync(resolve(root, p), "utf8").replace(/\r\n/g, "\n");
@@ -114,30 +114,38 @@ test("New Order form: saving sends ONE request - row 1 as the order's own item a
 
 test("New Order and Edit Order render the SAME unit table: one per item, one line per unit of THAT item's quantity, in the approved column order", () => {
   const table = read("apps/admin-web/src/components/UnitEquipmentTable.tsx");
-  const modal = read("apps/admin-web/src/components/EditOrderModal.tsx");
+  assert.equal((page.match(/<UnitEquipmentTable/g) ?? []).length, 1, "one form, so one place that renders the table");
   assert.match(page, /\{items\.map\(\(r, ri\) => \(\s*<UnitEquipmentTable/);
   assert.match(page, /units=\{r\.units\}/, "the lines come from the item's own units, never from the order total");
-  assert.match(modal, /<UnitEquipmentTable[\s\S]{0,250}units=\{r\.units\}/);
-  for (const src of [page, modal]) assert.equal(/<th[^>]*>(KVA|DG Make)<\/th>/.test(src), false, "neither form draws a unit table of its own");
-  assert.equal(/Unit \{n \+ 1\}/.test(modal), false, "no stacked Unit 1, Unit 2 sections");
+  for (const src of [page]) assert.equal(/<th[^>]*>(KVA|DG Make)<\/th>/.test(src), false, "neither form draws a unit table of its own");
   assert.match(table, /units\.map\(\(u, ui\) => \(/);
   const head = table.slice(table.indexOf("<thead>"), table.indexOf("<tbody>"));
-  const at = [">KVA<", "COLS.map(([, label])"].map((h) => head.indexOf(h));
-  assert.ok(at.every((i) => i > 0) && [...at].sort((a, b) => a - b).join() === at.join(), "KVA, then the five detail columns");
+  const at = ["COLS.map(([field, label])"].map((h) => head.indexOf(h));
+  assert.ok(at.every((i) => i > 0) && [...at].sort((a, b) => a - b).join() === at.join(), "the headings come from the column list");
   assert.equal(head.includes("S.No"), false, "no S.No column in the unit table");
   const cols = table.slice(table.indexOf("const COLS = ["), table.indexOf("] as const;"));
-  const labels = ["RECD Serial No.", "RECD Model No.", "DG Make", "DG Serial No.", "DG Model No."].map((l) => cols.indexOf(`"${l}"`));
-  assert.ok(labels.every((i) => i > 0) && [...labels].sort((a, b) => a - b).join() === labels.join(), "RECD Serial, RECD Model, DG Make, DG Serial, DG Model");
+  const labels = ["KVA", "RECD Serial No.", "RECD Model No.", "DG Make", "DG Serial No.", "DG Model No."].map((l) => cols.indexOf(`"${l}"`));
+  assert.ok(labels.every((i) => i > 0) && [...labels].sort((a, b) => a - b).join() === labels.join(), "KVA, RECD Serial, RECD Model, DG Make, DG Serial, DG Model");
   assert.equal(cols.includes("RECD Unit"), false, "no RECD Unit box: KVA covers it");
-  assert.match(table, /className="overflow-x-auto"[\s\S]*min-w-\[900px\]/, "scrolls inside the card on narrow screens");
+  assert.match(table, /className="overflow-x-auto"[\s\S]*min-w-\[1000px\]/, "scrolls inside the card on narrow screens");
   assert.match(table, /Number\(product\?\.capacityKva\)/, "KVA comes from the product's catalogue capacity");
-  assert.match(table, /kva > 0 \? kva\.toLocaleString\("en-IN"\) : "—"/, "no capacity shows a dash");
+  assert.match(table, /placeholder=\{field === "kva" && capacity > 0 \? String\(capacity\) : placeholder\}/, "KVA is a box; the catalogue capacity is only its hint");
   assert.equal(/capacityKva: /.test(page.slice(page.indexOf("api(\"/orders\", {"), page.indexOf("setOpen(false)"))), false, "the order request does not carry a second capacity");
+});
+
+test("KVA typed for a unit is sent as that unit's number; an empty box sends none; anything but a positive number is refused", () => {
+  const a = row(1, "2", "p1", ["A-1", "A-2"]);
+  a.units[0].kva = " 380.5 ";
+  assert.deepEqual(toOrderItems([a], "p1").first.recdUnitDetails.map((d) => d.kva), [380.5, undefined]);
+  for (const bad of ["abc", "0", "-5", "1.234"]) assert.match(unitKvaProblem([{ kva: bad }]) ?? "", /is not valid/, bad);
+  assert.equal(unitKvaProblem([{ kva: "" }, { kva: "62.5" }]), null);
+  const lines = unitEquipmentLines({ product: { capacityKva: 250 }, lineItems: [], units: [{ kva: "380" }, { kva: null }] });
+  assert.deepEqual(lines.map((l) => l.kva), ["380", "250"], "the unit's own KVA wins over the item's capacity");
 });
 
 test("every unit is sent with ITS OWN serial and details, in line order; items stay independent", () => {
   const a = row(1, "2", "p1", ["A-1", "A-2"]);
-  a.units[0] = { serial: " a-1 ", unitName: " Unit-A ", model: " M1 ", dgMake: "MK1", dgSerial: "DS1", dgModel: "DM1" };
+  a.units[0] = { serial: " a-1 ", kva: "", unitName: " Unit-A ", model: " M1 ", dgMake: "MK1", dgSerial: "DS1", dgModel: "DM1" };
   a.units[1] = { ...newUnitRow(), dgModel: "DM-second" };
   const b = row(2, "3", "p2", ["B-1", "", "B-3"], { dgModel: "DM2" });
   const { first, rest } = toOrderItems([a, b], "p1");
@@ -287,7 +295,7 @@ test("Order Details: the six equipment columns are part of the EXISTING items ta
   assert.match(grouping, /!u\.lineItemId/);
   assert.match(grouping, /u\.lineItemId === li\.id/);
   assert.equal(/productId|product\.id/.test(grouping), false, "never grouped by product");
-  assert.match(box, /Number\(g\.product\.capacityKva\)/, "KVA from the item's product capacity");
+  assert.match(box, /Number\(u\?\.kva \?\? g\.product\.capacityKva\)/, "KVA from the unit, else the item's product capacity");
   assert.match(box, /order-detail-item-unit-rate-/);
   assert.match(box, /order-detail-item-net-amount-/);
   assert.match(box, /overflow-x-auto/, "scrolls inside the card");

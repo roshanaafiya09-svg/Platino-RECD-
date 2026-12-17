@@ -119,7 +119,8 @@ export const googleLoginSchema = z.object({
 const equipmentText = z.string().trim().max(120).optional();
 
 /** The typed details of ONE unit (same position as its serial in recdSerials): its RECD Model No / RECD Unit and its own DG Serial No / DG Model No / DG Make. */
-export const recdUnitDetailSchema = z.object({ modelNo: equipmentText, unitName: equipmentText, dgSerialNo: equipmentText, dgModelNo: equipmentText, dgMake: equipmentText });
+const unitKvaValue = z.number().positive("KVA must be more than 0").max(100000);
+export const recdUnitDetailSchema = z.object({ kva: unitKvaValue.optional(), modelNo: equipmentText, unitName: equipmentText, dgSerialNo: equipmentText, dgModelNo: equipmentText, dgMake: equipmentText });
 
 /** DG / RECD capacity of one item row (kVA). */
 const itemCapacityKva = z.number().positive("Capacity must be more than 0").max(100000).optional();
@@ -182,7 +183,20 @@ export const updateOrderSchema = z.object({
     dgMake: editableEquipmentText.optional(),
     dgSerialNo: editableEquipmentText.optional(),
     dgModelNo: editableEquipmentText.optional(),
+    /** null clears the unit's own KVA. */
+    kva: unitKvaValue.nullable().optional(),
   }).strict()).max(2000).optional(),
+  /** New item rows for this order, each with its units. */
+  addItems: z.array(z.object({
+    productId: z.string().min(1),
+    quantity: z.number().int().positive().max(MAX_ORDER_ITEM_QUANTITY),
+    unitRate: unitRateAmount,
+    gstPercent: gstPercentValue,
+    newUnits: z.array(recdUnitDetailSchema.extend({ serialNo: optionalRecdSerialSchema.optional() }).strict()).max(MAX_ORDER_ITEM_QUANTITY).optional(),
+  }).strict()).max(31).optional(),
+  /** Item rows to take off the order (null = the order's own first item). */
+  removeItems: z.array(z.string().min(1).nullable()).max(31).optional(),
+  allowDuplicatePo: z.boolean().optional(),
 }).strict();
 export type UpdateOrderInput = z.infer<typeof updateOrderSchema>;
 

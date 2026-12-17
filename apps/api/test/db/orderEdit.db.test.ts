@@ -190,6 +190,47 @@ describe("editing an order against the real test database", { skip }, () => {
     assert.deepEqual([u.recdUnitName, u.recdModelNo, u.dgMake, u.serialNo], ["Old name", "M-1", "Cummins", unit.serialNo]);
   });
 
+  test("KVA is saved per unit, on create-by-edit and on update, and can be cleared", async () => {
+    const id = await order([sn("S")]);
+    const unit = (await load(id)).units[0];
+    assert.equal(unit.kva, null);
+    assert.equal((await edit(id, { units: [{ id: unit.id, kva: 125.5 }], items: [{ id: null, quantity: 2, newUnits: [{ kva: 380 }] }] })).status, 204);
+    let o = await load(id);
+    assert.deepEqual(o.units.map((u: any) => u.kva === null ? null : Number(u.kva)), [125.5, 380]);
+    assert.equal((await edit(id, { units: [{ id: unit.id, kva: null }] })).status, 204);
+    o = await load(id);
+    assert.deepEqual(o.units.map((u: any) => u.kva === null ? null : Number(u.kva)), [null, 380]);
+    assert.equal((await edit(id, { units: [{ id: unit.id, kva: -1 }] })).status, 400);
+  });
+
+  test("an item row can be added to the order, with its units, and removed again", async () => {
+    const id = await order([sn("S")]);
+    const productId = (await load(id)).productId;
+    assert.equal((await edit(id, { addItems: [{ productId, quantity: 2, unitRate: 500, gstPercent: 18, newUnits: [{ kva: 62.5, dgMake: "Cummins" }] }] })).status, 204);
+    let o = await prisma.order.findUniqueOrThrow({ where: { id }, include: { lineItems: true, units: true } });
+    assert.equal(o.lineItems.length, 1);
+    assert.equal(Number(o.lineItems[0].value), 1000);
+    assert.equal(o.units.filter((u) => u.lineItemId === o.lineItems[0].id).length, 2);
+    assert.equal((await edit(id, { removeItems: [o.lineItems[0].id] })).status, 204);
+    o = await prisma.order.findUniqueOrThrow({ where: { id }, include: { lineItems: true, units: true } });
+    assert.deepEqual([o.lineItems.length, o.units.length], [0, 1]);
+  });
+
+  test("removing the first item moves the next one up; an item with a serial, or the only item, is not removed", async () => {
+    const withSerial = await order([sn("S")]);
+    const productId = (await load(withSerial)).productId;
+    assert.equal((await edit(withSerial, { removeItems: [null], addItems: [{ productId, quantity: 1, unitRate: 10, gstPercent: 0 }] })).status, 409);
+    assert.equal(await prisma.orderLineItem.count({ where: { orderId: withSerial } }), 0, "nothing was saved");
+
+    const id = await order([sn("S")]);
+    await prisma.recdUnit.updateMany({ where: { orderId: id }, data: { serialNo: null } });
+    assert.equal((await edit(id, { removeItems: [null] })).status, 400);
+    assert.equal((await edit(id, { removeItems: [null], addItems: [{ productId, quantity: 3, unitRate: 200, gstPercent: 5, newUnits: [{ dgMake: "Kept" }] }] })).status, 204);
+    const o = await prisma.order.findUniqueOrThrow({ where: { id }, include: { lineItems: true, units: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } });
+    assert.deepEqual([o.quantity, Number(o.unitRate), Number(o.itemValue), o.lineItems.length], [3, 200, 600, 0]);
+    assert.deepEqual(o.units.map((u) => [u.lineItemId, u.dgMake]), [[null, "Kept"], [null, null], [null, null]]);
+  });
+
   test("serials: a pending one is filled in; a saved one needs an administrator and a reason, and the change is logged", async () => {
     const id = await order([""]);
     const unit = (await load(id)).units[0];

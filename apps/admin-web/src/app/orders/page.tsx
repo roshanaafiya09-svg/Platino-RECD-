@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { api } from "@/lib/apiClient";
@@ -9,8 +9,8 @@ import { cleanMobile, mobileFieldError } from "@/lib/mobileInput";
 import { canOverrideDuplicatePo, paiseToRupees } from "@recd/shared";
 import { useAuth } from "@/components/AuthContext";
 import { DataTable } from "@/components/DataTable";
-import { EditOrderModal } from "@/components/EditOrderModal";
 import { UnitEquipmentTable } from "@/components/UnitEquipmentTable";
+import { editBody, formFromOrder, isCorrectingSerial, resizeSavedUnits, type EditableOrder, type OrderFormState } from "@/lib/orderEditForm";
 import { formatOptionalRupees } from "@/lib/format";
 import { hsnSacLabel, itemRowsProblem, newItemRow, parseQuantity, recordedOrderTotals, resizeUnits, rowAmounts, toOrderItems, totalBaseValue, totalGst, totalNet, totalQuantity, unitEquipmentLines, unitHasData, unitsLostByResize, type ItemRow, type UnitEquipmentLine, type UnitRow } from "@/lib/orderItems";
 
@@ -31,6 +31,7 @@ interface OrderRow {
   poDuplicateFlag: boolean;
   units: {
     id: string;
+    kva: string | null;
     serialNo: string | null;
     lineItemId: string | null;
     recdUnitName: string | null;
@@ -114,7 +115,9 @@ function OrdersPageInner() {
   const [error, setError] = useState<string | null>(null);
 
   const [open, setOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  // Edit order IS the New Order form, filled with a saved order: `editing` holds that order and the form state it was loaded as.
+  const [editing, setEditing] = useState<{ order: EditableOrder; initial: OrderFormState } | null>(null);
+  const [serialReason, setSerialReason] = useState("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -140,6 +143,38 @@ function OrdersPageInner() {
   // physical unit (as many lines as its quantity); each line holds that unit's serial and RECD / DG details, all optional.
   const [items, setItems] = useState<ItemRow[]>([newItemRow(1)]);
   const totalQty = totalQuantity(items);
+  const savedRow = (r: ItemRow) => editing?.initial.items.find((x) => r.savedId !== undefined && x.savedId === r.savedId);
+  // A half-typed New Order is set aside while an existing order is open, and put back afterwards.
+  const draft = useRef<{ form: typeof form; items: ItemRow[]; newCustomer: boolean; newProduct: boolean } | null>(null);
+  async function openEdit(id: string) {
+    try {
+      const order = await api<EditableOrder>(`/orders/${id}`);
+      const initial = formFromOrder(order);
+      draft.current = { form, items, newCustomer, newProduct };
+      setForm((f) => ({ ...f, ...initial.head, allowDuplicatePo: false }));
+      setItems(initial.items);
+      setNewCustomer(false);
+      setNewProduct(false);
+      setSerialReason("");
+      setFormError(null);
+      setEditing({ order, initial });
+      setOpen(true);
+    } catch (err) {
+      window.alert(apiErrorMessage(err, "Failed to load the order"));
+    }
+  }
+  function closeForm() {
+    setOpen(false);
+    if (!editing) return;
+    setEditing(null);
+    setFormError(null);
+    if (draft.current) {
+      setForm(draft.current.form);
+      setItems(draft.current.items);
+      setNewCustomer(draft.current.newCustomer);
+      setNewProduct(draft.current.newProduct);
+    }
+  }
   const hasUnitData = (r: ItemRow) => r.units.some(unitHasData);
   function updateItem(key: number, patch: Partial<ItemRow>) {
     setItems((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
@@ -149,6 +184,16 @@ function OrdersPageInner() {
     const idx = items.findIndex((r) => r.key === key);
     const row = items[idx];
     const n = parseQuantity(text);
+    const saved = savedRow(row);
+    if (saved && n !== null) {
+      // A saved item: units that have a serial number stay.
+      setFormError(null);
+      const units = resizeSavedUnits(row.units, saved.units, n);
+      if (!units) return setFormError(`Item ${idx + 1}: the quantity cannot go below the number of units that already have a serial number.`);
+      const lost = row.units.filter((u) => !units.includes(u) && unitHasData(u)).length;
+      if (lost > 0 && !window.confirm(`Item ${idx + 1}: reducing the quantity to ${n} removes ${lost} unit${lost > 1 ? "s" : ""} with equipment details. Continue?`)) return;
+      return updateItem(key, { quantity: text, units });
+    }
     if (n !== null && n < row.units.length) {
       const lost = unitsLostByResize(row.units, n);
       if (lost > 0 && !window.confirm(`Item ${idx + 1}: reducing the quantity to ${n} removes unit line${row.units.length - n > 1 ? "s" : ""} ${n + 1}-${row.units.length}, which hold details you entered for ${lost} unit${lost > 1 ? "s" : ""}. Discard those details?`)) return;
@@ -165,6 +210,7 @@ function OrdersPageInner() {
   function removeItem(key: number) {
     if (items.length <= 1) return;
     const idx = items.findIndex((r) => r.key === key);
+    if (savedRow(items[idx])?.units.some((u) => u.serial)) return setFormError(`Item ${idx + 1} cannot be removed: its units already have a serial number.`);
     if (hasUnitData(items[idx]) && !window.confirm(`Remove item ${idx + 1}? The unit details you entered for it will be discarded.`)) return;
     setItems((prev) => (prev.length > 1 ? prev.filter((r) => r.key !== key) : prev));
   }
@@ -193,7 +239,7 @@ function OrdersPageInner() {
 
   const rowActions = (o: OrderRow) => (
     <span className="whitespace-nowrap">
-      <button type="button" onClick={() => setEditingId(o.id)} className="mr-3 text-sm font-medium text-blue-600 hover:text-blue-800" data-testid={`order-edit-${o.orderNumber}`}>
+      <button type="button" onClick={() => openEdit(o.id)} className="mr-3 text-sm font-medium text-blue-600 hover:text-blue-800" data-testid={`order-edit-${o.orderNumber}`}>
         Edit
       </button>
       <button type="button" onClick={() => deleteOrder(o)} disabled={deletingId === o.id} className="text-sm font-medium text-red-600 hover:text-red-800 disabled:opacity-50" data-testid={`order-delete-${o.orderNumber}`}>
@@ -223,6 +269,7 @@ function OrdersPageInner() {
     let createdProductId: string | null = null;
     try {
       let customerId = form.customerId;
+      let body: Record<string, unknown> = {};
       if (newCustomer) {
         const phoneError = mobileFieldError(form.contactPhone);
         if (phoneError) throw new Error(phoneError);
@@ -254,6 +301,16 @@ function OrdersPageInner() {
         });
         firstProductId = created.id;
         createdProductId = created.id;
+      }
+      if (editing) {
+        const { orderDate, plannedExhaustHookupType, poNumber, poDate } = form;
+        body = editBody(editing.initial, { customerId, orderDate, plannedExhaustHookupType, poNumber, poDate }, items, firstProductId, serialReason);
+        if (canOverridePo && form.allowDuplicatePo && (body.customerId || body.poNumber)) body.allowDuplicatePo = true;
+        // Saved on the SAME order; nothing new is created.
+        if (Object.keys(body).length) await api(`/orders/${editing.order.id}`, { method: "PATCH", body: JSON.stringify(body) });
+        closeForm();
+        load();
+        return;
       }
       const problem = itemRowsProblem(items, firstProductId);
       if (problem) throw new Error(problem);
@@ -303,7 +360,7 @@ function OrdersPageInner() {
       // Best effort and safe: the API refuses to delete a customer / product that has any order, so this can only remove what this attempt made.
       if (createdProductId) await api(`/products/${createdProductId}`, { method: "DELETE" }).catch(() => undefined);
       if (createdCustomerId) await api(`/customers/${createdCustomerId}`, { method: "DELETE" }).catch(() => undefined);
-      setFormError(withoutFieldPrefix(apiErrorMessage(err, "Failed to create order"), "recdSerials"));
+      setFormError(withoutFieldPrefix(apiErrorMessage(err, editing ? "Failed to save the order" : "Failed to create order"), "recdSerials"));
     } finally {
       setSaving(false);
     }
@@ -320,6 +377,7 @@ function OrdersPageInner() {
           <button
             data-testid="orders-new-button"
             onClick={() => setOpen(true)}
+            disabled={!!editing}
             className="btn-primary px-4 py-2 text-sm self-start sm:self-auto"
           >
             + New order
@@ -488,18 +546,16 @@ function OrdersPageInner() {
         )}
       </DataTable>
 
-      {editingId && <EditOrderModal orderId={editingId} onClose={() => setEditingId(null)} onSaved={() => { setEditingId(null); load(); }} />}
-
       {open && (
-        <div className="modal-backdrop" onClick={() => setOpen(false)}>
-          <div className="modal-panel" style={{ maxWidth: "72rem" }} onClick={(e) => e.stopPropagation()}>
+        <div className="modal-backdrop" onClick={closeForm}>
+          <div className="modal-panel" style={{ maxWidth: "72rem" }} onClick={(e) => e.stopPropagation()} data-testid="order-form">
             <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-lg font-semibold">{addSiteForCustomer ? `New site for ${addSiteForCustomer.name}` : "New order"}</h3>
-              <button onClick={() => setOpen(false)} className="text-gray-400 hover:text-gray-600">✕</button>
+              <h3 className="text-lg font-semibold">{editing ? `Edit order ${editing.order.orderNumber}` : addSiteForCustomer ? `New site for ${addSiteForCustomer.name}` : "New order"}</h3>
+              <button onClick={closeForm} className="text-gray-400 hover:text-gray-600">✕</button>
             </div>
             <form onSubmit={submit} className="space-y-4">
               {/* Customer */}
-              {addSiteForCustomer ? (
+              {addSiteForCustomer && !editing ? (
                 <div>
                   <label className="block text-xs font-medium text-gray-500 mb-1">Customer</label>
                   <p className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700">{addSiteForCustomer.name}</p>
@@ -586,10 +642,10 @@ function OrdersPageInner() {
                               )}
                             </div>
                             <input type="number" required min={1} max={50} aria-label={`Item ${idx + 1} quantity (Nos.)`} className="field w-full text-right" value={r.quantity} onChange={(e) => changeQuantity(r.key, e.target.value)} data-testid={`order-item-qty-${idx}`} />
-                            <input type="number" required min={0} step="0.01" aria-label={`Item ${idx + 1} unit rate (₹)`} className="field w-full text-right" value={r.unitRate} onChange={(e) => updateItem(r.key, { unitRate: e.target.value })} data-testid={`order-item-unit-rate-${idx}`} />
+                            <input type="number" required={!savedRow(r) || savedRow(r)!.unitRate !== ""} min={0} step="0.01" aria-label={`Item ${idx + 1} unit rate (₹)`} className="field w-full text-right" value={r.unitRate} onChange={(e) => updateItem(r.key, { unitRate: e.target.value })} data-testid={`order-item-unit-rate-${idx}`} />
                             <span className="pt-2.5 text-right text-xs font-medium text-gray-700" data-testid={`order-item-value-${idx}`}>{formatPaise(amounts.base)}</span>
                             <span className="pt-2.5 truncate text-xs text-gray-600" title={hsn || undefined} data-testid={`order-item-hsn-${idx}`}>{idx === 0 && newProduct ? "—" : hsn || "—"}</span>
-                            <input type="number" required min={0} max={100} step="0.01" aria-label={`Item ${idx + 1} GST %`} className="field w-full text-right" value={r.gstPercent} onChange={(e) => updateItem(r.key, { gstPercent: e.target.value })} data-testid={`order-item-gst-percent-${idx}`} />
+                            <input type="number" required={!savedRow(r) || savedRow(r)!.gstPercent !== ""} min={0} max={100} step="0.01" aria-label={`Item ${idx + 1} GST %`} className="field w-full text-right" value={r.gstPercent} onChange={(e) => updateItem(r.key, { gstPercent: e.target.value })} data-testid={`order-item-gst-percent-${idx}`} />
                             <span className="pt-2.5 text-right text-xs text-gray-700" data-testid={`order-item-gst-amount-${idx}`}>{formatPaise(amounts.gst)}</span>
                             <span className="pt-2.5 text-right text-xs font-semibold text-gray-800" data-testid={`order-item-net-amount-${idx}`}>{formatPaise(amounts.net)}</span>
                             <div className="flex justify-center pt-1.5">
@@ -617,14 +673,14 @@ function OrdersPageInner() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-gray-500 mb-1">Order date</label>
-                  <input type="date" required className="field w-full" value={form.orderDate} onChange={(e) => setForm({ ...form, orderDate: e.target.value })} />
+                  <input type="date" required={!editing || editing.initial.head.orderDate !== ""} className="field w-full" value={form.orderDate} onChange={(e) => setForm({ ...form, orderDate: e.target.value })} />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-gray-500 mb-1">Customer PO number</label>
-                  <input required maxLength={60} className="field w-full" value={form.poNumber} onChange={(e) => setForm({ ...form, poNumber: e.target.value })} data-testid="order-po-number" />
+                  <input required={!editing || editing.initial.head.poNumber !== ""} maxLength={60} className="field w-full" value={form.poNumber} onChange={(e) => setForm({ ...form, poNumber: e.target.value })} data-testid="order-po-number" />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-gray-500 mb-1">PO date (optional)</label>
@@ -643,7 +699,6 @@ function OrdersPageInner() {
                 {items.map((r, ri) => (
                   <UnitEquipmentTable
                     key={r.key}
-                    testIdPrefix="order"
                     itemIndex={ri}
                     product={ri === 0 && newProduct ? undefined : products.find((pr) => pr.id === r.productId)}
                     units={r.units}
@@ -656,17 +711,28 @@ function OrdersPageInner() {
               <div>
                 <label className="block text-xs font-medium text-gray-500 mb-1">Planned exhaust hookup</label>
                 <select className="field w-full" value={form.plannedExhaustHookupType} onChange={(e) => setForm({ ...form, plannedExhaustHookupType: e.target.value })}>
+                  {/* An older order may have no hookup recorded, or one that is no longer offered: it stays as it is unless changed. */}
+                  {editing && !EXHAUST_OPTIONS.some((o) => o.value === editing.initial.head.plannedExhaustHookupType) && (
+                    <option value={editing.initial.head.plannedExhaustHookupType}>{editing.initial.head.plannedExhaustHookupType || "Not set"}</option>
+                  )}
                   {EXHAUST_OPTIONS.map((o) => (
                     <option key={o.value} value={o.value}>{o.label}</option>
                   ))}
                 </select>
               </div>
 
-              {formError && <p className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2">{formError}</p>}
+              {editing && isCorrectingSerial(editing.initial.items, items) && (
+                <div>
+                  <label className="block text-xs font-medium text-gray-500 mb-1">Reason for changing the serial number</label>
+                  <input className="field w-full" required minLength={3} maxLength={500} placeholder="e.g. typed wrongly when the order was created" value={serialReason} onChange={(e) => setSerialReason(e.target.value)} data-testid="order-edit-serial-reason" />
+                </div>
+              )}
+
+              {formError && <p className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2" role="alert" data-testid="order-form-error">{formError}</p>}
 
               <div className="flex justify-end gap-3">
-                <button type="button" onClick={() => setOpen(false)} className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors">Cancel</button>
-                <button type="submit" disabled={saving} className="btn-primary px-4 py-2 text-sm">{saving ? "Creating…" : "Create order"}</button>
+                <button type="button" onClick={closeForm} className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors">Cancel</button>
+                <button type="submit" disabled={saving} className="btn-primary px-4 py-2 text-sm">{editing ? (saving ? "Saving…" : "Save changes") : saving ? "Creating…" : "Create order"}</button>
               </div>
             </form>
           </div>

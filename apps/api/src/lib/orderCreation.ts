@@ -124,10 +124,11 @@ function mapForeignKeyRace(err: unknown): unknown {
 }
 
 /** What is typed for ONE unit on the New Order form (all optional text). */
-export interface UnitDetailInput { modelNo?: string; unitName?: string; dgSerialNo?: string; dgModelNo?: string; dgMake?: string }
+export interface UnitDetailInput { kva?: number; modelNo?: string; unitName?: string; dgSerialNo?: string; dgModelNo?: string; dgMake?: string }
 
 /** The equipment columns of one unit row; a box left empty is simply not saved. */
 const unitEquipment = (d?: UnitDetailInput) => ({
+  kva: d?.kva,
   recdModelNo: d?.modelNo || undefined,
   recdUnitName: d?.unitName || undefined,
   dgSerialNo: d?.dgSerialNo || undefined,

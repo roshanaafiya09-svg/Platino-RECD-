@@ -40,7 +40,7 @@ interface OrderDetail {
     /** The order item the unit belongs to: null = the order's own (first) item, otherwise the id of one of `lineItems`. */
     lineItemId: string | null;
     /** Typed on the New Order form: this unit's RECD details and its own DG details (null = not entered). */
-    recdModelNo: string | null; recdUnitName: string | null; dgSerialNo: string | null; dgModelNo: string | null; dgMake: string | null;
+    kva: string | null; recdModelNo: string | null; recdUnitName: string | null; dgSerialNo: string | null; dgModelNo: string | null; dgMake: string | null;
   }>;
   customer: {
     id: string;
@@ -201,10 +201,11 @@ export default function OrderDetailPage() {
                     // This item's own physical units (item 1 = units with no line item; later items = their own line item id).
                     // One table row per unit: the item's figures sit once, spanning its unit rows, so nothing is counted twice.
                     const g = unitGroups[i];
-                    const kva = Number(g.product.capacityKva);
                     const lines = Math.max(g.quantity, g.units.length, 1);
                     return Array.from({ length: lines }, (_, ui) => {
                       const u = g.units[ui];
+                      // The KVA entered for this unit; a unit without one shows its item's catalogue capacity.
+                      const kva = Number(u?.kva ?? g.product.capacityKva);
                       // The unit's own DG details; an older unit (from before they were per unit) falls back to its order's single DG values.
                       const dg = { make: u?.dgMake ?? (u ? order.site?.dgMake : null) ?? null, serial: u?.dgSerialNo ?? (u ? order.site?.dgSerialNo : null) ?? null, model: u?.dgModelNo ?? (u ? order.site?.dgModel : null) ?? null };
                       return (

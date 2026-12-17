@@ -68,5 +68,5 @@ test("the orders list shows 'Not set' for a missing site name, in the table and 
 });
 
 test("the order form drops only the technical 'recdSerials:' prefix from its error", () => {
-  assert.match(read("apps/admin-web/src/app/orders/page.tsx"), /withoutFieldPrefix\(apiErrorMessage\(err, "Failed to create order"\), "recdSerials"\)/);
+  assert.match(read("apps/admin-web/src/app/orders/page.tsx"), /withoutFieldPrefix\(apiErrorMessage\(err, editing \? "Failed to save the order" : "Failed to create order"\), "recdSerials"\)/);
 });

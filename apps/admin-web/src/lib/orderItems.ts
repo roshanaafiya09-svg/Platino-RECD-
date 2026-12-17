@@ -7,7 +7,10 @@ import { gstOnPaise, lineAmounts, paiseToRupees, toHundredths, type LineAmounts 
 
 /** The details of ONE physical RECD unit, typed in the unit table under its item. Every box is optional; a blank serial means "serial pending". */
 export interface UnitRow {
+  /** The saved unit this line belongs to (Edit order only); absent on a line that is not saved yet. */
+  id?: string;
   serial: string;
+  kva: string;
   unitName: string;
   model: string;
   dgMake: string;
@@ -15,10 +18,12 @@ export interface UnitRow {
   dgModel: string;
 }
 
-export const newUnitRow = (): UnitRow => ({ serial: "", unitName: "", model: "", dgMake: "", dgSerial: "", dgModel: "" });
+export const newUnitRow = (): UnitRow => ({ serial: "", kva: "", unitName: "", model: "", dgMake: "", dgSerial: "", dgModel: "" });
 
 export interface ItemRow {
   key: number;
+  /** Edit order only: the saved item this row is (null = the order's own first item). Absent on a row that is not saved yet. */
+  savedId?: string | null;
   quantity: string;
   productId: string;
   /** Price of one unit (Rs), as typed. */
@@ -40,7 +45,7 @@ export const rowQty = (r: Pick<ItemRow, "quantity">) => Math.max(1, Math.min(50,
 export const padTo = (arr: string[], n: number) => Array.from({ length: n }, (_, i) => arr[i] ?? "");
 
 /** True when any box of the unit has been filled in. */
-export const unitHasData = (u: UnitRow) => Object.values(u).some((v) => v.trim() !== "");
+export const unitHasData = (u: UnitRow) => Object.entries(u).some(([k, v]) => k !== "id" && v.trim() !== "");
 
 /** The unit list for a new quantity: rows are kept in order, extra rows are added blank, and surplus rows are dropped from the end. */
 export const resizeUnits = (units: UnitRow[], n: number): UnitRow[] =>
@@ -53,6 +58,12 @@ export const unitsLostByResize = (units: UnitRow[], n: number): number => units.
 export const duplicateSerialProblem = (units: Pick<UnitRow, "serial">[]): string | null => {
   const upper = units.map((u) => u.serial.trim().toUpperCase()).filter(Boolean);
   return new Set(upper).size !== upper.length ? "The same serial number is entered twice" : null;
+};
+
+/** The problem with the typed KVA values, or null: a box may be empty, otherwise it holds a number above 0. */
+export const unitKvaProblem = (units: Pick<UnitRow, "kva">[]): string | null => {
+  const bad = units.map((u) => u.kva.trim()).find((v) => v !== "" && !(/^\d+(\.\d{1,2})?$/.test(v) && Number(v) > 0 && Number(v) <= 100000));
+  return bad === undefined ? null : `KVA "${bad}" is not valid - enter a number above 0, for example 250`;
 };
 
 /** Total quantity of the order: the quantities of all rows added together. */
@@ -86,7 +97,8 @@ export function itemRowsProblem(rows: ItemRow[], firstProductId: string): string
     if (!isAmount(r.unitRate)) return `${label}: enter the unit rate (₹) - 0 or more, at most two decimals`;
     if (!isPercent(r.gstPercent)) return `${label}: enter the GST % - from 0 to 100, at most two decimals (type 0 for no GST)`;
   }
-  return duplicateSerialProblem(rows.flatMap((r) => resizeUnits(r.units, rowQty(r))));
+  const units = rows.flatMap((r) => resizeUnits(r.units, rowQty(r)));
+  return duplicateSerialProblem(units) ?? unitKvaProblem(units);
 }
 
 export interface OrderItemPayload {
@@ -97,7 +109,7 @@ export interface OrderItemPayload {
   unitRate: number;
   gstPercent: number;
   recdSerials: string[];
-  recdUnitDetails: { modelNo?: string; unitName?: string; dgSerialNo?: string; dgModelNo?: string; dgMake?: string }[];
+  recdUnitDetails: { kva?: number; modelNo?: string; unitName?: string; dgSerialNo?: string; dgModelNo?: string; dgMake?: string }[];
 }
 
 /** The rows as the API wants them: `first` is the order's own item, `rest` its extra rows (saved under the same order and PO number). */
@@ -114,6 +126,7 @@ export function toOrderItems(rows: ItemRow[], firstProductId: string): { first: 
       gstPercent: Number(r.gstPercent),
       recdSerials: units.map((u) => u.serial.trim()),
       recdUnitDetails: units.map((u) => ({
+        ...(u.kva.trim() && { kva: Number(u.kva) }),
         unitName: u.unitName.trim() || undefined,
         modelNo: u.model.trim() || undefined,
         dgSerialNo: u.dgSerial.trim() || undefined,
@@ -165,6 +178,7 @@ interface UnitEquipmentOrder {
   lineItems: { id: string; product: { capacityKva?: string | number | null } }[];
   site?: { dgMake?: string | null; dgModel?: string | null; dgSerialNo?: string | null } | null;
   units: {
+    kva?: string | number | null;
     lineItemId?: string | null;
     recdUnitName?: string | null;
     recdModelNo?: string | null;
@@ -177,7 +191,7 @@ interface UnitEquipmentOrder {
 /**
  * The equipment details of every physical unit of an order, in item order.
  * A unit belongs to the item it is linked to (lineItemId, NULL = the order's own first item) - never to a product -
- * and its KVA is that item's product capacity. An older unit saved before DG details were per unit falls back to
+ * and its KVA is the one entered for the unit, or that item's product capacity when none was entered. An older unit saved before DG details were per unit falls back to
  * its order's single DG values, the same as the Order Details page.
  */
 export function unitEquipmentLines(order: UnitEquipmentOrder): UnitEquipmentLine[] {
@@ -185,7 +199,7 @@ export function unitEquipmentLines(order: UnitEquipmentOrder): UnitEquipmentLine
   return order.units.map((u) => {
     const at = u.lineItemId ? order.lineItems.findIndex((li) => li.id === u.lineItemId) : -1;
     const product = at >= 0 ? order.lineItems[at].product : order.product;
-    const kva = Number(product.capacityKva);
+    const kva = Number(u.kva ?? product.capacityKva);
     return {
       item: at >= 0 ? at + 1 : 0,
       kva: kva > 0 ? kva.toLocaleString("en-IN") : "—",

@@ -17,14 +17,14 @@ export interface ReportEquipment {
 type Capacity = { toString(): string } | number | null;
 
 interface KvaSource {
-  unit: { product?: { capacityKva?: Capacity } | null; lineItem?: { capacityKva: Capacity } | null; order?: { capacityKva: Capacity } | null } | null;
+  unit: { kva?: Capacity; product?: { capacityKva?: Capacity } | null; lineItem?: { capacityKva: Capacity } | null; order?: { capacityKva: Capacity } | null } | null;
   site: { dgCapacityKva?: Capacity } | null;
 }
 
-/** A unit's saved kVA: its item's capacity, else the capacity recorded on its order row, else the site's DG capacity; null = none saved. */
+/** A unit's saved kVA: the KVA entered for the unit itself, else its item's capacity, else the capacity recorded on its order row, else the site's DG capacity; null = none saved. */
 export function unitKva({ unit, site }: KvaSource): number | null {
   const row = unit?.lineItem ? unit.lineItem.capacityKva : unit?.order?.capacityKva;
-  return [unit?.product?.capacityKva, row, site?.dgCapacityKva].map((v) => Number(v ?? 0)).find((n) => n > 0) ?? null;
+  return [unit?.kva, unit?.product?.capacityKva, row, site?.dgCapacityKva].map((v) => Number(v ?? 0)).find((n) => n > 0) ?? null;
 }
 
 interface EquipmentSource {

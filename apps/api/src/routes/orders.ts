@@ -19,7 +19,7 @@ ordersRouter.get("/", requirePermission(PERMISSION_KEY.MANAGE_ORDERS), async (re
   const where = req.auth!.customerId ? { customerId: req.auth!.customerId } : {};
   const orders = await prisma.order.findMany({
     where,
-    include: { customer: true, product: true, site: { include: { currentStage: true } }, lineItems: { include: { product: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }, units: { select: { id: true, serialNo: true, lineItemId: true, recdUnitName: true, recdModelNo: true, dgMake: true, dgSerialNo: true, dgModelNo: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
+    include: { customer: true, product: true, site: { include: { currentStage: true } }, lineItems: { include: { product: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] }, units: { select: { id: true, serialNo: true, lineItemId: true, recdUnitName: true, recdModelNo: true, dgMake: true, dgSerialNo: true, dgModelNo: true, kva: true }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
     orderBy: { createdAt: "desc" },
   });
   res.json(orders);
@@ -119,7 +119,6 @@ ordersRouter.patch("/:id", requirePermission(PERMISSION_KEY.MANAGE_ORDERS), asyn
     await editOrder(orderId, parsed.data, { userId: req.auth!.userId, roleKey: req.auth!.roleKey });
   } catch (err) {
     if (err instanceof OrderCreationError) {
-      // The shared message talks about the New Order form's "allow duplicate" box, which this screen does not have.
       const message = err.code === "DUPLICATE_PO" ? `This PO already exists for this customer (order ${err.existingOrderNumber}). Nothing was saved.` : err.message;
       return res.status(err.status).json({ error: message, ...(err.code ? { code: err.code } : {}) });
     }

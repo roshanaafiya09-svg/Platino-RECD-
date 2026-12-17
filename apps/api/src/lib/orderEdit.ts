@@ -26,7 +26,7 @@ async function unitTies(tx: Tx, where: Prisma.RecdUnitWhereInput): Promise<strin
  * in ONE transaction: either all of it is saved or none of it. Only the fields present in `input` are touched.
  */
 export async function editOrder(orderId: string, input: UpdateOrderInput, actor: { userId: string; roleKey: string | null }) {
-  const { units = [], items = [] } = input;
+  const { units = [], items = [], addItems = [], removeItems = [] } = input;
   try {
     await prisma.$transaction(async (tx) => {
       await lockedItemValues(tx, orderId);
@@ -49,8 +49,7 @@ export async function editOrder(orderId: string, input: UpdateOrderInput, actor:
       const poChanged = poNumber?.trim().toLowerCase() !== order.poNumber?.trim().toLowerCase();
       let poDuplicateFlag: boolean | undefined;
       if ((poChanged || customerChanged) && poNumber) {
-        await resolveDuplicatePo(tx, { customerId, poNumber, roleKey: actor.roleKey });
-        poDuplicateFlag = false;
+        poDuplicateFlag = await resolveDuplicatePo(tx, { customerId, poNumber, allowDuplicatePo: input.allowDuplicatePo, roleKey: actor.roleKey });
       }
 
       // Units first, so a quantity reduction below sees any serial typed in this same edit.
@@ -59,6 +58,7 @@ export async function editOrder(orderId: string, input: UpdateOrderInput, actor:
         const unit = await tx.recdUnit.findFirst({ where: { id, orderId }, select: { serialNo: true, status: true } });
         if (!unit) refuse("One of the units does not belong to this order. Nothing was saved.", 400);
         const data: Prisma.RecdUnitUpdateInput = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v || null]));
+        // (an empty text box and a cleared KVA are both saved as NULL)
         if (serialNo !== undefined && serialNo !== unit!.serialNo) {
           if (await tx.recdUnit.findUnique({ where: { serialNo }, select: { id: true } })) refuse(takenSerialsMessage([serialNo]));
           if (unit!.serialNo) {
@@ -73,6 +73,26 @@ export async function editOrder(orderId: string, input: UpdateOrderInput, actor:
         }
         await tx.recdUnit.update({ where: { id }, data });
       }
+
+      type NewUnit = NonNullable<NonNullable<UpdateOrderInput["addItems"]>[number]["newUnits"]>[number];
+      /** Creates `count` units for one item: first the rows typed in the form, then blank "serial pending" ones. */
+      const createUnits = async (lineItemId: string | null, productId: string, count: number, typed: NewUnit[]) => {
+        const serials = typed.map((u) => u.serialNo).filter((s): s is string => !!s);
+        if (new Set(serials).size !== serials.length) refuse("The same serial number is entered twice", 400);
+        const taken = serials.length ? await tx.recdUnit.findMany({ where: { serialNo: { in: serials } }, select: { serialNo: true } }) : [];
+        if (taken.length) refuse(takenSerialsMessage(taken.map((u) => u.serialNo!)));
+        const base = Date.now();
+        await tx.recdUnit.createMany({
+          data: Array.from({ length: count }, (_, i) => {
+            const d = typed[i];
+            return {
+              orderId, siteId: order.site?.id, productId, lineItemId, createdAt: new Date(base + i),
+              serialNo: d?.serialNo || null, kva: d?.kva ?? null, recdUnitName: d?.unitName || null, recdModelNo: d?.modelNo || null,
+              dgSerialNo: d?.dgSerialNo || null, dgModelNo: d?.dgModelNo || null, dgMake: d?.dgMake || null,
+            };
+          }),
+        });
+      };
 
       let valuesTouched = false;
       for (const item of items) {
@@ -101,22 +121,7 @@ export async function editOrder(orderId: string, input: UpdateOrderInput, actor:
             if (ties.length) refuse(`The quantity cannot be reduced - a unit that would be removed has ${ties.join(", ")}. Nothing was saved.`);
             await tx.recdUnit.deleteMany({ where: { id: { in: removable } } });
           } else if (surplus < 0) {
-            const serials = newUnits.map((u) => u.serialNo).filter((s): s is string => !!s);
-            if (new Set(serials).size !== serials.length) refuse("The same serial number is entered twice", 400);
-            const taken = serials.length ? await tx.recdUnit.findMany({ where: { serialNo: { in: serials } }, select: { serialNo: true } }) : [];
-            if (taken.length) refuse(takenSerialsMessage(taken.map((u) => u.serialNo!)));
-            const base = Date.now();
-            await tx.recdUnit.createMany({
-              // One unit per missing place: first the rows typed in the form, then blank "serial pending" ones.
-              data: Array.from({ length: -surplus }, (_, i) => {
-                const d = newUnits[i];
-                return {
-                  orderId, siteId: order.site?.id, productId, lineItemId: item.id, createdAt: new Date(base + i),
-                  serialNo: d?.serialNo || null, recdUnitName: d?.unitName || null, recdModelNo: d?.modelNo || null,
-                  dgSerialNo: d?.dgSerialNo || null, dgModelNo: d?.dgModelNo || null, dgMake: d?.dgMake || null,
-                };
-              }),
-            });
+            await createUnits(item.id, productId, -surplus, newUnits);
           }
         }
 
@@ -128,6 +133,36 @@ export async function editOrder(orderId: string, input: UpdateOrderInput, actor:
         const data = { productId, quantity, unitRate: item.unitRate, gstPercent: item.gstPercent };
         if (line) await tx.orderLineItem.update({ where: { id: line.id }, data: { ...data, value } });
         else await tx.order.update({ where: { id: orderId }, data: { ...data, itemValue: value } });
+      }
+
+      for (const [index, item] of addItems.entries()) {
+        if (!(await tx.product.findUnique({ where: { id: item.productId }, select: { id: true } }))) refuse("Product not found", 400);
+        if ((item.newUnits?.length ?? 0) > item.quantity) refuse("There are more equipment rows than the quantity of this item. Nothing was saved.", 400);
+        const value = rowValue(item.quantity, item.unitRate, undefined);
+        if (value !== undefined && value > MAX_ORDER_VALUE) refuse("Quantity x unit rate is too large", 400);
+        const li = await tx.orderLineItem.create({ data: { orderId, productId: item.productId, quantity: item.quantity, unitRate: item.unitRate, gstPercent: item.gstPercent, value, createdAt: new Date(Date.now() + index) } });
+        await createUnits(li.id, item.productId, item.quantity, item.newUnits ?? []);
+        valuesTouched = true;
+      }
+
+      // Extra rows go first, so that when the order's own item is removed the row promoted into its place is one that stays.
+      for (const id of [...new Set(removeItems)].sort((a, b) => Number(a === null) - Number(b === null))) {
+        if (id !== null && !(await tx.orderLineItem.findFirst({ where: { id, orderId }, select: { id: true } }))) refuse("One of the items does not belong to this order. Nothing was saved.", 400);
+        const inItem: Prisma.RecdUnitWhereInput = { orderId, lineItemId: id };
+        if (await tx.recdUnit.count({ where: { ...inItem, serialNo: { not: null } } })) refuse("This item cannot be removed: its units already have a serial number. Nothing was saved.");
+        const ties = await unitTies(tx, inItem);
+        if (ties.length) refuse(`This item cannot be removed - its units have ${ties.join(", ")}. Nothing was saved.`);
+        await tx.recdUnit.deleteMany({ where: inItem });
+        if (id !== null) await tx.orderLineItem.delete({ where: { id } });
+        else {
+          // The order's own item is stored on the order itself: the next item row moves up into it, units and all.
+          const next = await tx.orderLineItem.findFirst({ where: { orderId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+          if (!next) refuse("An order needs at least one item. Nothing was saved.", 400);
+          await tx.order.update({ where: { id: orderId }, data: { productId: next!.productId, quantity: next!.quantity, capacityKva: next!.capacityKva, itemValue: next!.value, unitRate: next!.unitRate, gstPercent: next!.gstPercent } });
+          await tx.recdUnit.updateMany({ where: { orderId, lineItemId: next!.id }, data: { lineItemId: null } });
+          await tx.orderLineItem.delete({ where: { id: next!.id } });
+        }
+        valuesTouched = true;
       }
 
       // Only an order that records every item's value gets a new total; any other keeps its recorded value.
