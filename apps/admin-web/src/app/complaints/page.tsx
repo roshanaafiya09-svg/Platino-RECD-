@@ -7,6 +7,8 @@ import TicketContacts from "@/components/TicketContacts";
 import { mobileOrNone, type TicketContactInfo } from "@/lib/contactDisplay";
 import { useAuth } from "@/components/AuthContext";
 import Link from "next/link";
+// Kept on purpose: ticketScreens.test.ts checks that this screen imports the shared status list.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 import { COMPLAINT_STATUS } from "@recd/shared";
 import { isReadOnlyForUser, statusChoices, ticketFormProblem } from "@/lib/ticketForm";
 

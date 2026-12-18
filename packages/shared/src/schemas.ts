@@ -543,7 +543,7 @@ export const createProductSchema = z.object({
   name: z.string().min(1),
   model: z.string().min(1),
   ratingSpec: z.string().optional(),
-  capacityKva: z.number().optional(),
+  capacityKva: z.number().min(0, "Capacity cannot be negative").max(100000).optional(),
   warrantyMonths: z.number().int().optional(),
   shape: z.enum(["cylinder", "triangle", "rectangle"]).optional(),
   dimensions: z.string().optional(),
@@ -564,7 +564,7 @@ export const createProductSchema = z.object({
 /** Editing an item: every field is optional, and an optional detail sent as null is cleared. */
 export const updateProductSchema = createProductSchema.partial().extend({
   ratingSpec: z.string().nullable().optional(),
-  capacityKva: z.number().nullable().optional(),
+  capacityKva: z.number().min(0, "Capacity cannot be negative").max(100000).nullable().optional(),
   warrantyMonths: z.number().int().nullable().optional(),
   shape: z.enum(["cylinder", "triangle", "rectangle"]).nullable().optional(),
   dimensions: z.string().nullable().optional(),

@@ -1,4 +1,6 @@
 import { Router } from "express";
+import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { authenticate, requirePermission, type AuthenticatedRequest } from "../middleware/auth";
 import { PERMISSION_KEY, amcSettingsSchema, reminderPolicySchema, slaSettingsSchema, warrantySettingsSchema } from "@recd/shared";
@@ -85,8 +87,31 @@ settingsRouter.put("/warranty", authenticate, requirePermission(PERMISSION_KEY.M
   res.json({ warrantyReminderLeadDays: settings.warrantyReminderLeadDays, warrantyReminderRepeatDays: settings.warrantyReminderRepeatDays });
 });
 
+
+const THEME_KEYS = ["slate", "industrial-blue", "gunmetal", "emerald", "terracotta", "royal", "custom"] as const;
+const optionalText = (max: number) => z.string().trim().max(max).nullable().optional();
+/** Company details form (PUT /settings). Every field is optional - the theme picker sends only the theme, the details form the rest - but a field that IS sent must have the right type and shape. */
+const companyDetailsSchema = z.object({
+  logoDataUrl: z.string().max(3_000_000).regex(/^data:image\/(png|jpe?g|gif|webp|svg\+xml);base64,/, "The logo must be an image").nullable().optional(),
+  themeKey: z.enum(THEME_KEYS).optional(),
+  customColors: z.record(z.string(), z.string().max(40)).nullable().optional(),
+  legalName: optionalText(200),
+  address: optionalText(500),
+  city: optionalText(100),
+  pinCode: optionalText(20),
+  email: z.union([z.literal(""), z.string().trim().max(200).email("Enter a valid e-mail address")]).nullable().optional(),
+  // Only http(s) links: a stored javascript: address could become a clickable link on a document.
+  website: z.union([z.literal(""), z.string().trim().max(300).regex(/^https?:\/\/\S+$/i, "The website must start with http:// or https://")]).nullable().optional(),
+  phone: optionalText(40),
+  documentFooterNote: optionalText(1000),
+  agentVisibleRoleKeys: z.array(z.string().max(60)).max(50).optional(),
+  agentCustomInstructions: optionalText(5000),
+});
+
 // PUT /settings - Gated with MANAGE_SETTINGS
 settingsRouter.put("/", authenticate, requirePermission(PERMISSION_KEY.MANAGE_SETTINGS), async (req: AuthenticatedRequest, res) => {
+  const parsed = companyDetailsSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
   const {
     logoDataUrl,
     themeKey,
@@ -101,14 +126,15 @@ settingsRouter.put("/", authenticate, requirePermission(PERMISSION_KEY.MANAGE_SE
     documentFooterNote,
     agentVisibleRoleKeys,
     agentCustomInstructions,
-  } = req.body;
+  } = parsed.data;
 
   // Shared by both the update and create branches of the upsert - keeping one object means a
   // new settings field can't silently be applied on update but dropped on first-ever create.
   const fields = {
     logoDataUrl,
     themeKey,
-    customColors,
+    // null clears the saved custom colours (a JSON column needs the explicit database-null marker).
+    customColors: customColors === null ? Prisma.DbNull : customColors,
     legalName,
     address,
     city,

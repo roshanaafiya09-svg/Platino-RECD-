@@ -120,7 +120,8 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
     }
 
     // Staff: bounce off the auth pages onto their first accessible module.
-    if (pathname === "/login" || pathname === "/change-password" || pathname === "/customer/portal") {
+    // /change-password stays open for signed-in staff who choose to change their own password (the forced change is handled above).
+    if (pathname === "/login" || pathname === "/customer/portal") {
       // After signing in again from the signing screen, go back to that report; otherwise to the first module as usual.
       const back = pathname === "/login" ? takeAfterLoginPath() : null;
       const landing = back ?? firstLanding(user.permissions);
@@ -191,7 +192,8 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
     return <NoAccessScreen name={user.name} onLogout={logout} />;
   }
 
-  if (isLoginPage || isChangePasswordPage || isCustomerPortal) {
+  // A signed-in staff member may open /change-password to change their own password: it renders inside the normal layout.
+  if (isLoginPage || isCustomerPortal) {
     return null;
   }
 

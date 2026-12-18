@@ -63,7 +63,7 @@ export async function extractDominantColors(
  * palette suitable for the app's CSS variables.
  */
 export function colorsToTheme(dominantColors: string[]): ThemeColors {
-  const [c1, c2, c3] = dominantColors;
+  const [c1, c2] = dominantColors;
   return {
     primary: c1,
     primaryHover: lighten(c1, 15),

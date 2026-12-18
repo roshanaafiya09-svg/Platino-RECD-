@@ -39,7 +39,7 @@ describe("item values and Total Base Value against the real test database", { sk
   let signToken: (p: any) => string;
   let mgmt: any;
   let customer: any;
-  let p1: any, p2: any, p3: any;
+  let p1: any, p2: any;
 
   const call = async (method: string, path: string, body?: unknown) => {
     const res = await fetch(`${base}${path}`, {
@@ -81,7 +81,7 @@ describe("item values and Total Base Value against the real test database", { sk
     for (const [k, cap] of [["p1", 82.5], ["p2", 100], ["p3", 125]] as const) {
       const p = await prisma.product.create({ data: { name: `${PREFIX} ${k} RECD`, model: `${PREFIX}-${k}`, capacityKva: cap } });
       ids.products.add(p.id);
-      if (k === "p1") p1 = p; else if (k === "p2") p2 = p; else p3 = p;
+      if (k === "p1") p1 = p; else if (k === "p2") p2 = p;
     }
   });
 

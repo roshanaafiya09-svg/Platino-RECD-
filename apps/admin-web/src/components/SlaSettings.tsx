@@ -35,7 +35,7 @@ export default function SlaSettings() {
         body: JSON.stringify({ slaRegionalManagerHours: Number(rm), slaManagementHours: Number(mg) }),
       });
       setMsg({ ok: true, text: "Saved" });
-    } catch (err) {
+    } catch {
       setMsg({ ok: false, text: "Could not save — management hours must be at or after the Regional Manager hours (1–720 / 1–1440)." });
     } finally {
       setSaving(false);

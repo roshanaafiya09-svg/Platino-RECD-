@@ -123,7 +123,7 @@ before(async () => {
     findUnique: ({ where }: any) => vendors.find((v) => v.id === where.id || v.contactEmail === where.contactEmail) ?? null,
     update: ({ where, data }: any) => { const v = vendors.find((x) => x.id === where.id)!; Object.assign(v, data); return v; },
   });
-  define("site", { updateMany: () => ({ count: 0 }) });
+  define("site", { updateMany: () => ({ count: 0 }), count: () => 0 });
 
   (prisma as any).$transaction = async (fn: any) => {
     const undo: Array<() => void> = [];

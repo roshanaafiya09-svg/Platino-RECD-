@@ -99,6 +99,10 @@ amcOrdersRouter.post("/", async (req: AuthenticatedRequest, res) => {
     if (linkError) return res.status(400).json({ error: linkError });
   }
 
+  // The same customer cannot have two AMC orders with one PO number (ignoring letter case and spaces).
+  const duplicatePo = await prisma.amcOrder.findFirst({ where: { customerId: parsed.data.customerId, poNo: { equals: parsed.data.poNo.trim(), mode: "insensitive" } }, select: { id: true } });
+  if (duplicatePo) return res.status(400).json({ error: "This customer already has an AMC order with that PO number" });
+
   // The contract period is explicit: typed dates, or a start (default: the PO date) plus the configured duration.
   const poDate = new Date(parsed.data.poDate);
   const policy = await loadAmcPolicy();

@@ -320,6 +320,18 @@ export default function Nav({ mobileOpen = false, onMobileClose }: NavProps) {
               <div className="text-[10px] opacity-75">{user.role.name}</div>
             </div>
           )}
+          {user && user.role.key !== "customer" && (
+            <Link
+              href="/change-password"
+              data-testid="nav-link-change-password"
+              className={`sidebar-link ${pathname === "/change-password" ? "active" : ""}`}
+            >
+              <svg fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
+              </svg>
+              Change password
+            </Link>
+          )}
           <button
             onClick={logout}
             data-testid="nav-logout-button"

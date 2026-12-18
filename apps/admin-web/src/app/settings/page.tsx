@@ -80,7 +80,6 @@ export default function SettingsPage() {
   const [extracting, setExtracting] = useState(false);
   const [extractedPreview, setExtractedPreview] = useState<string | null>(null);
   const [dragOverLogo, setDragOverLogo] = useState(false);
-  const [dragOverTheme, setDragOverTheme] = useState(false);
   const logoInputRef = useRef<HTMLInputElement>(null);
   const themeInputRef = useRef<HTMLInputElement>(null);
 

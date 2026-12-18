@@ -237,5 +237,7 @@ vendorsRouter.post("/:id/archive", requirePermission(PERMISSION_KEY.MANAGE_VENDO
     return count;
   });
 
-  res.json({ id, status: VENDOR_STATUS.ARCHIVED, sitesReassignedTo: reassignToId, sitesReassignedCount: sitesReassigned });
+  // Sites still pointing at the archived vendor (when no replacement was chosen) are reported, so the caller can follow them up.
+  const sitesStillAssignedCount = await prisma.site.count({ where: { vendorId: id } });
+  res.json({ id, status: VENDOR_STATUS.ARCHIVED, sitesReassignedTo: reassignToId, sitesReassignedCount: sitesReassigned, sitesStillAssignedCount });
 });

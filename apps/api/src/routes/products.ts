@@ -37,7 +37,8 @@ productsRouter.post("/", requirePermission(PERMISSION_KEY.MANAGE_ORDERS), async 
   const parsed = createProductSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
 
-  const modelTaken = await prisma.product.findUnique({ where: { model: parsed.data.model } });
+  // Models are unique ignoring letter case and surrounding spaces ("abc-1" and "ABC-1" are the same model).
+  const modelTaken = await prisma.product.findFirst({ where: { model: { equals: parsed.data.model.trim(), mode: "insensitive" } } });
   if (modelTaken) return res.status(400).json({ error: "A product with that model already exists" });
 
   if (parsed.data.itemCode && (await itemCodeOwner(parsed.data.itemCode))) return res.status(400).json({ error: ITEM_CODE_TAKEN });
@@ -77,8 +78,8 @@ productsRouter.put("/:id", requirePermission(PERMISSION_KEY.MANAGE_ORDERS), asyn
   const existing = await prisma.product.findUnique({ where: { id } });
   if (!existing) return res.status(404).json({ error: "Product not found" });
 
-  if (data.model && data.model !== existing.model) {
-    const modelTaken = await prisma.product.findUnique({ where: { model: data.model } });
+  if (data.model && data.model.trim().toLowerCase() !== existing.model.trim().toLowerCase()) {
+    const modelTaken = await prisma.product.findFirst({ where: { model: { equals: data.model.trim(), mode: "insensitive" }, id: { not: id } } });
     if (modelTaken) return res.status(400).json({ error: "A product with that model already exists" });
   }
 

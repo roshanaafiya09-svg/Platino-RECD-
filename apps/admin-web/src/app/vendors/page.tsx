@@ -5,7 +5,7 @@ import { api } from "@/lib/apiClient";
 import { apiErrorMessage } from "@/lib/apiError";
 import { cleanMobile, mobileFieldError } from "@/lib/mobileInput";
 import { emailWithMobile, mobileOrNone } from "@/lib/contactDisplay";
-import { DataTable, DataTableColumn } from "@/components/DataTable";
+import { DataTable } from "@/components/DataTable";
 
 interface Vendor {
   id: string;
@@ -45,7 +45,7 @@ export default function VendorsPage() {
   const [archiveReassignTo, setArchiveReassignTo] = useState("");
   const [archiveBusy, setArchiveBusy] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
-  const [archiveResult, setArchiveResult] = useState<{ name: string; reassignedCount: number; reassignedToName: string | null } | null>(null);
+  const [archiveResult, setArchiveResult] = useState<{ name: string; reassignedCount: number; reassignedToName: string | null; stillAssigned: number } | null>(null);
 
   function load() {
     api<Vendor[]>("/vendors").then(setVendors).catch((e) => setError(e instanceof Error ? e.message : "Failed to load vendors"));
@@ -121,12 +121,12 @@ export default function VendorsPage() {
     setArchiveBusy(true);
     setArchiveError(null);
     try {
-      const res = await api<{ sitesReassignedTo: string | null; sitesReassignedCount: number }>(
+      const res = await api<{ sitesReassignedTo: string | null; sitesReassignedCount: number; sitesStillAssignedCount?: number }>(
         `/vendors/${archiveTarget.id}/archive`,
         { method: "POST", body: JSON.stringify({ reassignSitesToVendorId: archiveReassignTo || undefined }) },
       );
       const reassignedToName = res.sitesReassignedTo ? vendors.find((v) => v.id === res.sitesReassignedTo)?.name ?? null : null;
-      setArchiveResult({ name: archiveTarget.name, reassignedCount: res.sitesReassignedCount, reassignedToName });
+      setArchiveResult({ name: archiveTarget.name, reassignedCount: res.sitesReassignedCount, reassignedToName, stillAssigned: res.sitesStillAssignedCount ?? 0 });
       setArchiveTarget(null);
       load();
     } catch (e) {
@@ -179,6 +179,9 @@ export default function VendorsPage() {
           <p><strong>{archiveResult.name}</strong> archived — its history (sites, complaints, work orders) is untouched, and it no longer appears in any active selection.</p>
           {archiveResult.reassignedCount > 0 && (
             <p className="mt-1">{archiveResult.reassignedCount} site(s) reassigned to <strong>{archiveResult.reassignedToName ?? "the selected vendor"}</strong>.</p>
+          )}
+          {archiveResult.stillAssigned > 0 && (
+            <p className="mt-1 text-amber-700" data-testid="archive-sites-still-assigned">{archiveResult.stillAssigned} site(s) are still assigned to this archived vendor. Open each site and choose a new vendor.</p>
           )}
           <button onClick={() => setArchiveResult(null)} className="mt-2 text-xs text-gray-500 underline">Dismiss</button>
         </div>

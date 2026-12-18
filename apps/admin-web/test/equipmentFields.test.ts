@@ -11,7 +11,6 @@ const orders = read("apps/admin-web/src/app/orders/page.tsx");
 const orderItemsLib = read("apps/admin-web/src/lib/orderItems.ts");
 
 const report = read("apps/admin-web/src/app/service-reports/DirectReportForm.tsx");
-const block = orders.slice(orders.indexOf('data-testid="order-equipment"'), orders.indexOf("Planned exhaust hookup"));
 
 test("New Order: every item has its own unit table - one line per unit, five optional text boxes each (RECD serial, RECD model, DG make, DG serial, DG model)", () => {
   const table = read("apps/admin-web/src/components/UnitEquipmentTable.tsx");

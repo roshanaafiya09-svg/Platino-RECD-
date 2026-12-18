@@ -8,7 +8,7 @@ import { apiErrorMessage } from "@/lib/apiError";
 import { cleanMobile, mobileFieldError } from "@/lib/mobileInput";
 import { nameWithMobile } from "@/lib/contactDisplay";
 import { useAuth } from "@/components/AuthContext";
-import { DataTable, DataTableColumn } from "@/components/DataTable";
+import { DataTable } from "@/components/DataTable";
 
 interface Customer {
   id: string;

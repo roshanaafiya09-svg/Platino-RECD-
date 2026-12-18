@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/apiClient";
-import { apiErrorMessage } from "@/lib/apiError";
 import { cleanOptionalMobile, optionalMobileFieldError } from "@/lib/mobileInput";
 import { DataTable } from "@/components/DataTable";
 import { useAuth } from "@/components/AuthContext";
