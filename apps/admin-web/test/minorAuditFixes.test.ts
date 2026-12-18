@@ -30,3 +30,12 @@ test("web lint runs unattended (flat ESLint config, no interactive next lint wiz
   assert.match(read("package.json"), /"lint": "eslint src test"/);
   assert.match(read("eslint.config.mjs"), /tseslint\.config/);
 });
+
+test("service report summary (detail and signing screens): 'RECD Item' replaces 'RECD model'; serial and DG leave the summary when Equipment details shows them", () => {
+  for (const p of ["src/app/service-reports/[id]/page.tsx", "src/app/service-reports/[id]/sign/page.tsx"]) {
+    const src = read(p);
+    assert.match(src, /\["RECD Item", report\.unit\?\.model \?\? null\]/, p);
+    assert.doesNotMatch(src, /\["RECD model"/, p);
+    assert.match(src, /\.\.\.\(report\.equipment\s*\?\s*\[\]\s*:\s*\[\s*\["RECD serial number"[\s\S]*?\["DG",/, p + ": an older report without the block still shows them");
+  }
+});

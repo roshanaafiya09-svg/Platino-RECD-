@@ -434,9 +434,14 @@ export default function InPersonSigningPage() {
           ["Customer", report.customerName],
           report.kind === "amc" ? ["AMC order", report.amc?.ref ?? null] : report.kind === "direct" ? ["Report type", "Direct service report"] : ["Service ticket", report.ticketNumber],
           ["Site", [report.site?.name, report.site?.address].filter(Boolean).join(", ") || null],
-          ["RECD serial number", report.unit?.serialNo ?? (report.kind === "direct" ? "Not recorded" : null)],
-          ["RECD model", report.unit?.model ?? null],
-          ["DG", [report.site?.dgModel, report.site?.dgCapacityKva ? `${report.site.dgCapacityKva} kVA` : null].filter(Boolean).join(", ") || null],
+          ["RECD Item", report.unit?.model ?? null],
+          // The serial number and DG details are shown in "Equipment details" below; an older report without that block keeps showing them here.
+          ...(report.equipment
+            ? []
+            : [
+                ["RECD serial number", report.unit?.serialNo ?? (report.kind === "direct" ? "Not recorded" : null)],
+                ["DG", [report.site?.dgModel, report.site?.dgCapacityKva ? `${report.site.dgCapacityKva} kVA` : null].filter(Boolean).join(", ") || null],
+              ]),
           ["Service visit date", report.visitDate],
           ["Engineer", report.engineer.name],
         ].map(([label, value]) => (

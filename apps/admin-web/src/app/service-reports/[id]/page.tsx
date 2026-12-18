@@ -200,9 +200,14 @@ export default function ServiceReportPage() {
               ? [["Report type", "Direct service report (no ticket or AMC order)"]]
               : [["Service ticket", report.ticketNumber]]),
           ["Site", [report.site?.name, report.site?.address].filter(Boolean).join(", ") || null],
-          ["RECD serial number", report.unit?.serialNo ?? (report.kind === "direct" ? "Not recorded" : null)],
-          ["RECD model", report.unit?.model ?? null],
-          ["DG", [report.site?.dgModel, report.site?.dgCapacityKva ? `${report.site.dgCapacityKva} kVA` : null].filter(Boolean).join(", ") || null],
+          ["RECD Item", report.unit?.model ?? null],
+          // The serial number and DG details are shown in "Equipment details" below; an older report without that block keeps showing them here.
+          ...(report.equipment
+            ? []
+            : [
+                ["RECD serial number", report.unit?.serialNo ?? (report.kind === "direct" ? "Not recorded" : null)],
+                ["DG", [report.site?.dgModel, report.site?.dgCapacityKva ? `${report.site.dgCapacityKva} kVA` : null].filter(Boolean).join(", ") || null],
+              ]),
           ["Engineer", report.engineer.name],
         ].map(([label, value]) => (
           <div key={label as string}>
