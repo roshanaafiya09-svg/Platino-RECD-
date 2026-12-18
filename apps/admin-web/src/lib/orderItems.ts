@@ -45,14 +45,35 @@ export const rowQty = (r: Pick<ItemRow, "quantity">) => Math.max(1, Math.min(50,
 export const padTo = (arr: string[], n: number) => Array.from({ length: n }, (_, i) => arr[i] ?? "");
 
 /** True when any box of the unit has been filled in. */
-export const unitHasData = (u: UnitRow) => Object.entries(u).some(([k, v]) => k !== "id" && v.trim() !== "");
+/** Whether a unit line holds anything typed. `autoKva` is the KVA filled in automatically from the item: it is not something the person typed. */
+export const unitHasData = (u: UnitRow, autoKva = "") => Object.entries(u).some(([k, v]) => k !== "id" && v.trim() !== "" && !(k === "kva" && autoKva !== "" && v.trim() === autoKva));
 
 /** The unit list for a new quantity: rows are kept in order, extra rows are added blank, and surplus rows are dropped from the end. */
 export const resizeUnits = (units: UnitRow[], n: number): UnitRow[] =>
   n <= units.length ? units.slice(0, n) : [...units, ...Array.from({ length: n - units.length }, newUnitRow)];
 
+/** The KVA text an item's catalogue capacity gives a unit ("" when the item has none): 1000, 62.5. */
+export const capacityText = (capacity: string | number | null | undefined): string => {
+  const n = Number(capacity);
+  return capacity !== null && capacity !== undefined && capacity !== "" && Number.isFinite(n) && n > 0 ? String(n) : "";
+};
+
+/**
+ * New Order: the KVA of every unit comes from the chosen item's capacity automatically. When the item changes, a unit whose KVA box is empty or still holds
+ * the PREVIOUS item's capacity takes the new item's; a KVA the person typed themselves is never overwritten.
+ */
+export const autofillKva = (units: UnitRow[], previousCapacity: string | number | null | undefined, capacity: string | number | null | undefined): UnitRow[] => {
+  const prev = capacityText(previousCapacity);
+  const next = capacityText(capacity);
+  return units.map((u) => (u.kva.trim() === "" || (prev !== "" && u.kva.trim() === prev) ? { ...u, kva: next } : u));
+};
+
+/** Like resizeUnits, but the lines it adds start with the item's capacity as their KVA. */
+export const resizeUnitsWithKva = (units: UnitRow[], n: number, capacity: string | number | null | undefined): UnitRow[] =>
+  resizeUnits(units, n).map((u, i) => (i >= units.length && u.kva === "" ? { ...u, kva: capacityText(capacity) } : u));
+
 /** How many units that hold typed details would be discarded by resizing to `n`. */
-export const unitsLostByResize = (units: UnitRow[], n: number): number => units.slice(n).filter(unitHasData).length;
+export const unitsLostByResize = (units: UnitRow[], n: number, autoKva = ""): number => units.slice(n).filter((u) => unitHasData(u, autoKva)).length;
 
 /** The problem with serials typed for one order, or null: the same serial may not appear twice (ignoring case); blanks are fine. Used by New Order and Edit Order. */
 export const duplicateSerialProblem = (units: Pick<UnitRow, "serial">[]): string | null => {

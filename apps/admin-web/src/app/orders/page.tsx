@@ -12,7 +12,7 @@ import { DataTable } from "@/components/DataTable";
 import { UnitEquipmentTable } from "@/components/UnitEquipmentTable";
 import { editBody, formFromOrder, isCorrectingSerial, resizeSavedUnits, type EditableOrder, type OrderFormState } from "@/lib/orderEditForm";
 import { formatOptionalRupees } from "@/lib/format";
-import { hsnSacLabel, itemRowsProblem, newItemRow, parseQuantity, recordedOrderTotals, resizeUnits, rowAmounts, toOrderItems, totalBaseValue, totalGst, totalNet, totalQuantity, unitEquipmentLines, unitHasData, unitsLostByResize, type ItemRow, type UnitEquipmentLine, type UnitRow } from "@/lib/orderItems";
+import { autofillKva, capacityText, resizeUnitsWithKva, hsnSacLabel, itemRowsProblem, newItemRow, parseQuantity, recordedOrderTotals, rowAmounts, toOrderItems, totalBaseValue, totalGst, totalNet, totalQuantity, unitEquipmentLines, unitHasData, unitsLostByResize, type ItemRow, type UnitEquipmentLine, type UnitRow } from "@/lib/orderItems";
 
 type ListProduct = { name: string; model: string; hsnSacType?: string | null; hsnSacNo?: string | null; capacityKva?: string | number | null };
 
@@ -175,9 +175,21 @@ function OrdersPageInner() {
       setNewProduct(draft.current.newProduct);
     }
   }
-  const hasUnitData = (r: ItemRow) => r.units.some(unitHasData);
+  const autoKvaOf = (r: ItemRow) => capacityText(products.find((pr) => pr.id === r.productId)?.capacityKva);
+  const hasUnitData = (r: ItemRow) => r.units.some((u) => unitHasData(u, autoKvaOf(r)));
   function updateItem(key: number, patch: Partial<ItemRow>) {
     setItems((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  }
+  /** Choosing an item fills the KVA of its units from the item's capacity (a KVA the person typed is kept). A saved item's own values are left alone. */
+  function chooseProduct(key: number, productId: string) {
+    setItems((prev) =>
+      prev.map((r) => {
+        if (r.key !== key) return r;
+        if (r.savedId !== undefined) return { ...r, productId };
+        const capacityOf = (id: string) => products.find((pr) => pr.id === id)?.capacityKva;
+        return { ...r, productId, units: autofillKva(r.units, capacityOf(r.productId), capacityOf(productId)) };
+      }),
+    );
   }
   /** A quantity change adds or removes unit lines of THAT item only. Lines that hold typed details are never dropped without asking. */
   function changeQuantity(key: number, text: string) {
@@ -190,16 +202,16 @@ function OrdersPageInner() {
       setFormError(null);
       const units = resizeSavedUnits(row.units, saved.units, n);
       if (!units) return setFormError(`Item ${idx + 1}: the quantity cannot go below the number of units that already have a serial number.`);
-      const lost = row.units.filter((u) => !units.includes(u) && unitHasData(u)).length;
+      const lost = row.units.filter((u) => !units.includes(u) && unitHasData(u, autoKvaOf(row))).length;
       if (lost > 0 && !window.confirm(`Item ${idx + 1}: reducing the quantity to ${n} removes ${lost} unit${lost > 1 ? "s" : ""} with equipment details. Continue?`)) return;
       return updateItem(key, { quantity: text, units });
     }
     if (n !== null && n < row.units.length) {
-      const lost = unitsLostByResize(row.units, n);
+      const lost = unitsLostByResize(row.units, n, autoKvaOf(row));
       if (lost > 0 && !window.confirm(`Item ${idx + 1}: reducing the quantity to ${n} removes unit line${row.units.length - n > 1 ? "s" : ""} ${n + 1}-${row.units.length}, which hold details you entered for ${lost} unit${lost > 1 ? "s" : ""}. Discard those details?`)) return;
     }
     // While the box is empty or not a valid quantity the lines stay as they are.
-    setItems((prev) => prev.map((r) => (r.key === key ? { ...r, quantity: text, units: n === null ? r.units : resizeUnits(r.units, n) } : r)));
+    setItems((prev) => prev.map((r) => (r.key === key ? { ...r, quantity: text, units: n === null ? r.units : resizeUnitsWithKva(r.units, n, products.find((pr) => pr.id === r.productId)?.capacityKva) } : r)));
   }
   function setUnit(key: number, ui: number, patch: Partial<UnitRow>) {
     setItems((prev) => prev.map((r) => (r.key === key ? { ...r, units: r.units.map((u, i) => (i === ui ? { ...u, ...patch } : u)) } : r)));
@@ -633,7 +645,7 @@ function OrdersPageInner() {
                                   <input placeholder="Rating spec (optional)" className="field w-full" value={form.productRatingSpec} onChange={(e) => setForm({ ...form, productRatingSpec: e.target.value })} />
                                 </div>
                               ) : (
-                                <select required aria-label={`Item ${idx + 1} product`} title={picked ? `${picked.name} (${picked.model})` : undefined} className="field w-full" value={r.productId} onChange={(e) => updateItem(r.key, { productId: e.target.value })} data-testid={`order-item-product-${idx}`}>
+                                <select required aria-label={`Item ${idx + 1} product`} title={picked ? `${picked.name} (${picked.model})` : undefined} className="field w-full" value={r.productId} onChange={(e) => chooseProduct(r.key, e.target.value)} data-testid={`order-item-product-${idx}`}>
                                   <option value="">Select a product</option>
                                   {products.map((pr) => (
                                     <option key={pr.id} value={pr.id}>{pr.name} ({pr.model})</option>

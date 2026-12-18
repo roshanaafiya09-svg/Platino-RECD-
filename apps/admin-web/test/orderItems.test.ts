@@ -186,7 +186,7 @@ test("a quantity decrease only counts lines that hold typed details - those need
   assert.equal(unitsLostByResize(units, 1), 2);
   assert.match(page, /window\.confirm\(`Item \$\{idx \+ 1\}: reducing the quantity/, "the form asks before discarding");
   assert.match(page, /if \(lost > 0 && !window\.confirm/, "and only when something would be lost");
-  assert.match(page, /n === null \? r\.units : resizeUnits\(r\.units, n\)/, "an empty or invalid quantity leaves the lines alone");
+  assert.match(page, /n === null \? r\.units : resizeUnitsWithKva\(r\.units, n,/, "an empty or invalid quantity leaves the lines alone");
   assert.match(page, /hasUnitData\(items\[idx\]\) && !window\.confirm\(`Remove item/, "removing an item with typed details also asks");
 });
 
@@ -355,4 +355,29 @@ test("RECD Unit page: an Equipment details section shows the unit's KVA, serial,
   for (const id of ["unit-eq-kva", "unit-eq-serial", "unit-eq-recd-model", "unit-eq-dg-make", "unit-eq-dg-serial", "unit-eq-dg-model"]) assert.match(page, new RegExp(`data-testid="${id}"`));
   assert.match(page, /unit\.recdModelNo\?\.trim\(\) \|\| "—"/);
   assert.match(page, /Number\(unit\.kva \?\? unit\.product\.capacityKva \?\? 0\)/, "the unit's own KVA first, the catalogue capacity only for older units");
+});
+
+test("New Order: the item's capacity fills each unit's KVA automatically; a KVA the person typed is kept; new unit lines start with it too", async () => {
+  const { autofillKva, capacityText, resizeUnitsWithKva, newUnitRow } = await import("../src/lib/orderItems");
+  assert.equal(capacityText(1000), "1000");
+  assert.equal(capacityText("62.50"), "62.5");
+  assert.equal(capacityText(null), "");
+  assert.equal(capacityText(0), "", "no capacity, nothing to fill");
+  const blank = [newUnitRow(), newUnitRow(), newUnitRow()];
+  const typed = { ...newUnitRow(), kva: "800" };
+  // choosing an item fills the empty boxes only
+  let units = autofillKva([blank[0], typed, blank[2]], null, 1000);
+  assert.deepEqual(units.map((u) => u.kva), ["1000", "800", "1000"]);
+  // switching to another item replaces the auto-filled values but still keeps the typed one
+  units = autofillKva(units, 1000, 500);
+  assert.deepEqual(units.map((u) => u.kva), ["500", "800", "500"]);
+  // an item without a capacity clears the auto-filled values (typed stays)
+  assert.deepEqual(autofillKva(units, 500, null).map((u) => u.kva), ["", "800", ""]);
+  // more units: only the added lines take the capacity (a line the person cleared is not refilled)
+  const cleared = { ...newUnitRow(), kva: "" };
+  assert.deepEqual(resizeUnitsWithKva([{ ...newUnitRow(), kva: "500" }, cleared], 4, 500).map((u) => u.kva), ["500", "", "500", "500"]);
+  assert.deepEqual(resizeUnitsWithKva(units, 1, 500).map((u) => u.kva), ["500"]);
+  const page = readFileSync(new URL("../src/app/orders/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /onChange=\{\(e\) => chooseProduct\(r\.key, e\.target\.value\)\}/, "the product picker fills the KVA");
+  assert.match(page, /if \(r\.savedId !== undefined\) return \{ \.\.\.r, productId \}/, "a saved item's own values are left alone in Edit");
 });

@@ -137,7 +137,7 @@ export function editBody(initial: OrderFormState, head: OrderHead, rows: ItemRow
       out.gstPercent = Number(r.gstPercent);
     }
     const added = r.units.filter((u) => !u.id);
-    if (added.length && (out.quantity !== undefined || added.some(unitHasData))) {
+    if (added.length && (out.quantity !== undefined || added.some((u) => unitHasData(u)))) {
       const { first } = toOrderItems([{ ...r, quantity: String(added.length), units: added }], productId);
       out.newUnits = first.recdUnitDetails.map((d, u) => ({ ...d, serialNo: first.recdSerials[u] }));
     }
