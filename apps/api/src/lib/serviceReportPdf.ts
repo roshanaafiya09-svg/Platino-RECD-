@@ -104,9 +104,12 @@ export function buildServiceReportPdf(r: ServiceReportPdfInput): Promise<Buffer>
       }
       row("Customer", r.customerName);
       row("Site", [r.siteName, r.siteAddress].filter(Boolean).join(", ") || null);
-      row("RECD serial number", r.recdSerial ?? (r.kind === "direct" ? "Not recorded" : null));
-      row("RECD model", r.recdModel);
-      row("DG", [r.dgModel, r.dgCapacityKva != null ? `${r.dgCapacityKva} kVA` : null].filter(Boolean).join(", ") || null);
+      row("RECD Item", r.recdModel);
+      // Same as the on-screen summary: the serial number and DG details are in the equipment block below; a report without that block keeps them here.
+      if (!r.equipment) {
+        row("RECD serial number", r.recdSerial ?? (r.kind === "direct" ? "Not recorded" : null));
+        row("DG", [r.dgModel, r.dgCapacityKva != null ? `${r.dgCapacityKva} kVA` : null].filter(Boolean).join(", ") || null);
+      }
       if (r.equipment) {
         const e = r.equipment;
         row("KVA", e.kva ?? "Not recorded");

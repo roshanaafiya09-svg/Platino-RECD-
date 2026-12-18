@@ -526,7 +526,8 @@ describe("equipment details (New Order form -> Service Report form) against the 
   // ---- ONE DG model per unit on a report: the unit's own DG Model No first, else the site's, never both ----
   const detailOf = async (reportId: string) => (await call(mgmt, "GET", `/service-reports/${reportId}`)).body;
   /** The value printed on the PDF's "DG:" row (the line starts with "DG: " and is not one of the DG Make / Model No / Serial No lines). */
-  const pdfDgRow = (text: string) => (text.match(/^DG: (.*)$/m) ?? [])[1] ?? null;
+  // The PDF summary no longer has a separate "DG" row when the equipment block exists; the DG model is the block's "DG Model No" line.
+  const pdfDgRow = (text: string) => (text.match(/^DG Model No: (.*)$/m) ?? text.match(/^DG: (.*)$/m) ?? [])[1] ?? null; // a report without the block keeps the summary "DG" row
 
   test("DG model 1/5 - the unit's DG Model No differs from the site's: the UNIT's value is the only DG model shown (detail 'DG' row, equipment block, PDF 'DG' row and block, report form options)", async () => {
     const serial = sn("DM1");
@@ -538,7 +539,7 @@ describe("equipment details (New Order form -> Service Report form) against the 
     assert.equal(d.site.dgModel, "UNIT-DGM-1", "the detail page's DG row");
     assert.equal(d.equipment.dgModelNo, "UNIT-DGM-1", "the equipment block");
     const text = await pdfText(rep);
-    assert.equal(pdfDgRow(text), "UNIT-DGM-1", "the PDF's DG row");
+    assert.equal(pdfDgRow(text), "UNIT-DGM-1", "the PDF's DG Model No line");
     assert.ok(text.includes("DG Model No: UNIT-DGM-1"));
     assert.ok(!text.includes("SITE-DGM-1"), "the site's different DG model is not printed anywhere on the report");
     const opt = (await options(custA)).find((u) => u.id === unit.id);
@@ -570,7 +571,7 @@ describe("equipment details (New Order form -> Service Report form) against the 
     assert.equal(d.site.dgModel, null);
     assert.equal(d.equipment.dgModelNo, null);
     const text = await pdfText(rep);
-    assert.equal(pdfDgRow(text), "-", "the PDF's DG row has no model");
+    assert.equal(pdfDgRow(text), "Not recorded", "the PDF's DG Model No line has no model");
     assert.ok(text.includes("DG Model No: Not recorded"));
   });
 

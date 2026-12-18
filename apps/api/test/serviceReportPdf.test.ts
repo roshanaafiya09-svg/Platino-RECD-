@@ -228,3 +228,14 @@ test("direct PDF: a unit without a serial prints 'Not recorded'; a different sig
   assert.notDeepEqual(a, b);
   await assert.rejects(buildServiceReportPdf(base({ kind: "direct", ticketNumber: null, signaturePng: null })), /needs the signature image/);
 });
+
+test("PDF summary matches the screen: 'RECD Item' replaces 'RECD model'; serial and DG rows are dropped when the equipment block carries them, and kept for a report without it", async () => {
+  const equipment = { kva: "380", recdModelNo: "RM-380", recdSerialNo: "SN-380", dgMake: "Kirloskar", dgModelNo: "DGM-380", dgSerialNo: "DGSN-380" };
+  const withBlock = await textOf(await buildServiceReportPdf(base({ equipment, recdSerial: "SN-380", recdModel: "Item X (IX-1)", dgModel: "SiteDG", dgCapacityKva: 125 })));
+  assert.ok(withBlock.includes("RECD Item: Item X (IX-1)"));
+  assert.ok(!withBlock.includes("RECD model:"), "old label gone");
+  assert.ok(!withBlock.includes("RECD serial number:") && !/\nDG: /.test(withBlock), "no duplicate serial / DG summary rows");
+  for (const expected of ["KVA: 380", "RECD Model No: RM-380", "RECD Serial No: SN-380", "DG Make: Kirloskar", "DG Model No: DGM-380", "DG Serial No: DGSN-380"]) assert.ok(withBlock.includes(expected), expected);
+  const older = await textOf(await buildServiceReportPdf(base({ equipment: null, recdSerial: "SN-OLD", recdModel: "Item Y", dgModel: "SiteDG", dgCapacityKva: 125 })));
+  assert.ok(older.includes("RECD Item: Item Y") && older.includes("RECD serial number: SN-OLD") && older.includes("DG: SiteDG, 125 kVA"));
+});
