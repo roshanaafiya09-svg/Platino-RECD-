@@ -44,9 +44,9 @@ test("order screens use the helpers instead of formatting null directly", () => 
   assert.match(read("apps/admin-web/src/app/customer/portal/page.tsx"), /formatOptionalDate\(site\.order\.orderDate\)/);
 });
 
-test("serial rules are untouched: the serial-entry endpoint is unchanged, and the Order Details table carries no serial column or entry box", () => {
+test("serial rules are untouched: the serial-entry endpoint is unchanged, and the Order Details table shows the saved serial (RECD Serial No. column) but has no entry box", () => {
   const detail = read("apps/admin-web/src/app/orders/[id]/page.tsx");
-  assert.equal(detail.includes("RECD Serial No."), false, "the Order Details items table has no RECD Serial No. column");
+  assert.equal(detail.includes("RECD Serial No."), true, "the Order Details items table has a RECD Serial No. column (read-only, from RecdUnit.serialNo)");
   assert.equal(detail.includes("Failed to save serial number"), false, "and no serial entry box on this page");
   assert.match(read("apps/api/src/routes/recdUnits.ts"), /"\/:id\/serial"/, "the serial-entry endpoint itself is unchanged");
 });

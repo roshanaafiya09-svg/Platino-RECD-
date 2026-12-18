@@ -612,4 +612,31 @@ describe("equipment details (New Order form -> Service Report form) against the 
     assert.equal(d2.equipment.dgModelNo, "KEEP-UNIT-DGM");
     assert.equal((await prisma.site.findUniqueOrThrow({ where: { orderId: o2.body.id } })).dgModel, "AFTER-PORTAL-EDIT", "the site-level value itself is untouched");
   });
+  test("KVA 1/2 - the New Service Report options and the saved report show the physical unit's OWN KVA (380), never the item's catalogue capacity (320)", async () => {
+    const product = await prisma.product.create({ data: { name: `${PREFIX} KVA320`, model: `${PREFIX}-KVA320`, capacityKva: 320 } });
+    ids.products.add(product.id);
+    const o = await order(custB, { productId: product.id, recdSerials: [sn("KVA")], recdUnitDetails: [{ kva: 380 }] });
+    assert.equal(o.status, 201, JSON.stringify(o.body));
+    const [unit] = await unitsOf(o.body.id);
+    const opt = (await options(custB)).find((u: any) => u.id === unit.id);
+    assert.equal(opt.kva, 380, "the form shows the unit's KVA");
+    const detail = await detailOf(await signedReport(custB, unit));
+    assert.equal(detail.equipment.kva, "380");
+    // an older unit with no KVA of its own still falls back to the item's capacity
+    const o2 = await order(custB, { productId: product.id, recdSerials: [sn("KVAOLD")] });
+    const [old] = await unitsOf(o2.body.id);
+    assert.equal(old.kva, null);
+    assert.equal((await options(custB)).find((u: any) => u.id === old.id).kva, 320);
+  });
+
+  test("KVA 2/2 - a unit whose ONLY equipment value is its KVA (62.5) still gets the equipment block, on screen and in the PDF; a unit with nothing has none", async () => {
+    const o = await order(custB, { recdSerials: [sn("KVAONLY")], recdUnitDetails: [{ kva: 62.5 }] });
+    assert.equal(o.status, 201, JSON.stringify(o.body));
+    const [unit] = await unitsOf(o.body.id);
+    const rep = await signedReport(custB, unit);
+    const detail = await detailOf(rep);
+    assert.ok(detail.equipment, "equipment block present");
+    assert.equal(detail.equipment.kva, "62.5");
+    assert.match(await pdfText(rep), /62\.5/, "KVA is printed in the PDF");
+  });
 });

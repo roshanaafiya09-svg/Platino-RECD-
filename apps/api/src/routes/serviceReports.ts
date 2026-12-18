@@ -508,7 +508,7 @@ serviceReportsRouter.get("/direct-options", async (req: AuthenticatedRequest, re
   const units = await prisma.recdUnit.findMany({
     where: { ...unitWhere, order: { customerId } },
     select: {
-      id: true, serialNo: true, recdModelNo: true, recdUnitName: true, dgSerialNo: true, dgModelNo: true, dgMake: true,
+      id: true, serialNo: true, recdModelNo: true, recdUnitName: true, dgSerialNo: true, dgModelNo: true, dgMake: true, kva: true,
       product: { select: { name: true, model: true, capacityKva: true } },
       lineItem: { select: { capacityKva: true } },
       order: { select: { capacityKva: true } },

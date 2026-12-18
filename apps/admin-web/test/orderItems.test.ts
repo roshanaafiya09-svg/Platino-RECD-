@@ -262,7 +262,7 @@ test("order detail page: every item row (quantity, item) and the total quantity"
   assert.match(detail, /Customer PO/, "the PO number is still shown on the order");
 });
 
-test("RECD Unit (no longer a New Order box) keeps its own field and Order Details column: sent as unitName, never merged into the model", () => {
+test("RECD Unit (no longer a New Order box) keeps its own field (sent as unitName, never merged into the model); Order Details now shows the RECD Serial No. instead of the unit name", () => {
   const u = { ...newUnitRow(), unitName: " Unit-X ", model: "MODEL-9" };
   const item = { ...newItemRow(1), productId: "p1", unitRate: "10", gstPercent: "5", units: [u] };
   const d = toOrderItems([item], "p1").first.recdUnitDetails[0];
@@ -270,11 +270,13 @@ test("RECD Unit (no longer a New Order box) keeps its own field and Order Detail
   assert.equal(d.modelNo, "MODEL-9");
   assert.equal(unitHasData({ ...newUnitRow(), unitName: "x" }), true, "typing only a RECD Unit counts as entered data (the shrink confirmation protects it)");
   const details = readFileSync(new URL("../src/app/orders/[id]/page.tsx", import.meta.url), "utf8");
-  assert.match(details, /data-testid="order-unit-name">\{u\?\.recdUnitName \|\| "—"\}/);
+  assert.match(details, /data-testid="order-unit-serial">\{u\?\.serialNo \|\| "—"\}/, "the serial comes from RecdUnit.serialNo");
+  assert.equal(details.includes("order-unit-name"), false, "the unit-name column is gone");
   assert.match(details, /data-testid="order-unit-model">\{u\?\.recdModelNo \|\| "—"\}/);
   assert.equal(details.includes("Unit: {u.recdUnitName}"), false, "no longer folded into the model cell");
   const head = details.slice(details.indexOf(">KVA<"), details.indexOf(">DG Make<"));
-  assert.ok(head.indexOf(">RECD Unit<") > 0 && head.indexOf(">RECD Unit<") < head.indexOf(">RECD Model No.<"), "RECD Unit is its own column, before RECD Model No.");
+  assert.equal(head.includes(">RECD Unit<"), false, "no RECD Unit column any more");
+  assert.ok(head.indexOf(">RECD Serial No.<") > 0 && head.indexOf(">RECD Serial No.<") < head.indexOf(">RECD Model No.<"), "RECD Serial No. is the column before RECD Model No.");
 });
 
 test("Order Details: the six equipment columns are part of the EXISTING items table - one row per unit, item figures once per item, no second table", () => {
@@ -283,11 +285,11 @@ test("Order Details: the six equipment columns are part of the EXISTING items ta
   assert.equal((box.match(/<table/g) ?? []).length, 1, "exactly one table: no separate equipment table");
   assert.equal((details.match(/<table/g) ?? []).length, 1, "and no other table on the page (no separate equipment section)");
   const head = box.slice(box.indexOf("<thead>"), box.indexOf("</thead>"));
-  const labels = ["#", "Quantity (Nos.)", "Item / Product details", "Unit Rate", "Amount (Base Value)", "GST %", "GST Amount", "Total Net Amount", "KVA", "RECD Unit", "RECD Model No.", "DG Make", "DG Serial No.", "DG Model No."];
+  const labels = ["#", "Quantity (Nos.)", "Item / Product details", "Unit Rate", "Amount (Base Value)", "GST %", "GST Amount", "Total Net Amount", "KVA", "RECD Serial No.", "RECD Model No.", "DG Make", "DG Serial No.", "DG Model No."];
   const at = labels.map((l) => head.indexOf(`>${l}<`));
   assert.ok(at.every((i) => i > 0) && [...at].sort((a, b) => a - b).join() === at.join(), "all existing columns kept, then the six new ones in the approved order");
   assert.equal(head.includes("S.No"), false);
-  assert.equal(head.includes("RECD Serial No."), false, "no RECD Serial No. column");
+  assert.match(details, /ScrollHint/, "a scroll indicator is offered when the table cannot fit");
   assert.match(box, /const g = unitGroups\[i\]/, "item i shows the units of item i");
   assert.match(box, /const lines = Math\.max\(g\.quantity, g\.units\.length, 1\)/, "a row per unit of the item's quantity");
   assert.match(box, /rowSpan=\{lines\}/, "the item's figures appear once, spanning its unit rows (nothing is counted twice)");
@@ -298,7 +300,8 @@ test("Order Details: the six equipment columns are part of the EXISTING items ta
   assert.match(box, /Number\(u\?\.kva \?\? g\.product\.capacityKva\)/, "KVA from the unit, else the item's product capacity");
   assert.match(box, /order-detail-item-unit-rate-/);
   assert.match(box, /order-detail-item-net-amount-/);
-  assert.match(box, /overflow-x-auto/, "scrolls inside the card");
+  assert.match(box, /<ScrollHint>/, "wrapped in the scroll helper");
+  assert.match(details, /overflow-x-auto[\s\S]*Scroll sideways to see all columns/, "which scrolls inside the card and shows a visible hint when columns are hidden");
 });
 
 test("Orders list equipment lines: units sit under their own item (never by product), KVA is that item's product capacity, blanks are \"—\"", () => {
@@ -345,4 +348,11 @@ test("Orders list: five equipment columns after Current stage (KVA and RECD Unit
   const api = read("apps/api/src/routes/orders.ts");
   const select = api.slice(api.indexOf("units: { select: { id: true, serialNo: true"), api.indexOf("orderBy: { createdAt: \"desc\" }"));
   for (const f of ["lineItemId", "recdUnitName", "recdModelNo", "dgMake", "dgSerialNo", "dgModelNo"]) assert.ok(select.includes(`${f}: true`), `the orders list returns ${f}`);
+});
+
+test("RECD Unit page: an Equipment details section shows the unit's KVA, serial, RECD model and the three DG values, with — when missing", () => {
+  const page = readFileSync(new URL("../src/app/recd-units/[id]/page.tsx", import.meta.url), "utf8");
+  for (const id of ["unit-eq-kva", "unit-eq-serial", "unit-eq-recd-model", "unit-eq-dg-make", "unit-eq-dg-serial", "unit-eq-dg-model"]) assert.match(page, new RegExp(`data-testid="${id}"`));
+  assert.match(page, /unit\.recdModelNo\?\.trim\(\) \|\| "—"/);
+  assert.match(page, /Number\(unit\.kva \?\? unit\.product\.capacityKva \?\? 0\)/, "the unit's own KVA first, the catalogue capacity only for older units");
 });

@@ -17,7 +17,7 @@ const ALREADY_HAS_SERIAL = "This unit already has a serial number";
 const STALE_SERIAL = "The serial number of this unit changed meanwhile - reload and try again.";
 
 const unitInclude = {
-  product: { select: { id: true, name: true, model: true, warrantyMonths: true } },
+  product: { select: { id: true, name: true, model: true, warrantyMonths: true, capacityKva: true } },
   order: { select: { id: true, orderNumber: true, poNumber: true, customer: { select: { id: true, name: true } } } },
   // The DG the RECD is fitted to is recorded on its site (dgModel / dgCapacityKva).
   site: {

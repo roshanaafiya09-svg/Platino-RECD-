@@ -57,3 +57,26 @@ test("the signing view builds its equipment block like the report detail and the
   for (const col of ["dgSerialNo: true", "dgModelNo: true", "dgMake: true", "recdModelNo: true", "recdUnitName: true"]) assert.ok(view.includes(col), `signing view reads the unit's ${col}`);
   assert.match(view, /dgMake: true, dgSerialNo: true/, "and the site's DG make / serial for the fallback");
 });
+
+test("equipment block (M2): KVA alone, KVA + RECD model, all six fields, and nothing at all", () => {
+  const bare = { recdModelNo: null, recdUnitName: null, dgSerialNo: null, dgModelNo: null, dgMake: null };
+  // 1. only KVA entered: the block exists and shows the KVA
+  const onlyKva = reportEquipment({ serialNo: null, unit: { ...bare, kva: 62.5, product: { capacityKva: 320 } }, site: null });
+  assert.deepEqual(onlyKva, { kva: "62.5", recdModelNo: null, recdSerialNo: null, dgMake: null, dgModelNo: null, dgSerialNo: null });
+  // 2. KVA + RECD model
+  assert.deepEqual(reportEquipment({ serialNo: null, unit: { ...bare, kva: 125, recdModelNo: "R-9" }, site: null }), { kva: "125", recdModelNo: "R-9", recdSerialNo: null, dgMake: null, dgModelNo: null, dgSerialNo: null });
+  // 3. all six
+  assert.deepEqual(reportEquipment({ serialNo: "S-1", unit: { recdModelNo: "R-9", recdUnitName: null, dgSerialNo: "D-1", dgModelNo: "D-M", dgMake: "D-Make", kva: 380 }, site: null }), { kva: "380", recdModelNo: "R-9", recdSerialNo: "S-1", dgMake: "D-Make", dgModelNo: "D-M", dgSerialNo: "D-1" });
+  // 4. nothing entered: no block (an older unit); the item's catalogue capacity alone does not create one
+  assert.equal(reportEquipment({ serialNo: null, unit: { ...bare, kva: null }, site: null }), null);
+  assert.equal(reportEquipment({ serialNo: null, unit: { ...bare, kva: null, product: { capacityKva: 320 } }, site: null }), null);
+});
+
+test("KVA (M1): the unit's own KVA beats the catalogue capacity; without one the old fallbacks apply; the direct-options query selects it", () => {
+  const eq = (unitKva: number | null) => reportEquipment({ serialNo: "S", unit: { recdModelNo: "R", recdUnitName: null, kva: unitKva, product: { capacityKva: 320 } }, site: null })!.kva;
+  assert.equal(eq(380), "380");
+  assert.equal(eq(null), "320");
+  const src = readFileSync(resolve(__dirname, "../src/routes/serviceReports.ts"), "utf8");
+  const query = src.slice(src.indexOf('get("/direct-options"'), src.indexOf('get("/:id"'));
+  assert.match(query, /dgMake: true, kva: true,/, "direct-options selects the unit's kva");
+});

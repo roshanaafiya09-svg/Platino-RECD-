@@ -21,10 +21,15 @@ interface UnitHistory {
     serialNo: string | null;
     /** The unit's own DG Model No (empty on older orders: the site's DG model is shown then). */
     dgModelNo: string | null;
+    /** This physical unit's own equipment details, as typed on the New / Edit Order form (null = not recorded). */
+    kva: string | number | null;
+    recdModelNo: string | null;
+    dgMake: string | null;
+    dgSerialNo: string | null;
     status: string;
     /** Computed by the API from the unit's own warranty columns (shared status rules). */
     warranty: UnitWarranty;
-    product: { name: string; model: string; warrantyMonths: number | null };
+    product: { name: string; model: string; warrantyMonths: number | null; capacityKva?: string | number | null };
     order: { id: string; orderNumber: string; poNumber: string | null; customer: { id: string; name: string } };
     site: {
       id: string;
@@ -119,6 +124,10 @@ export default function RecdUnitDetailPage() {
   const { unit, complaints, amcOrders, complaintsVisible, amcVisible } = data;
   const dg = [unitDgModel(unit, unit.site), unit.site?.dgCapacityKva != null ? `${unit.site.dgCapacityKva} kVA` : null].filter(Boolean).join(" · ");
 
+  // The unit's own KVA; a unit from before per-unit KVA shows its item's catalogue capacity (the same rule as Order Details and the reports).
+  const kvaNumber = Number(unit.kva ?? unit.product.capacityKva ?? 0);
+  const unitKvaText = kvaNumber > 0 ? kvaNumber.toLocaleString("en-IN") : "—";
+
   return (
     <div className="space-y-6 max-w-5xl" data-testid="recd-unit-detail-page">
       <div>
@@ -136,6 +145,18 @@ export default function RecdUnitDetailPage() {
           <Link href={`/orders/${unit.order.id}`} className="underline">order page</Link> so its service history and AMC can be tracked.
         </p>
       )}
+
+      <div className="card p-4 space-y-3 text-sm" data-testid="unit-equipment-details">
+        <h2 className="text-sm font-semibold">Equipment details</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
+          <Field label="KVA"><span data-testid="unit-eq-kva">{unitKvaText}</span></Field>
+          <Field label="RECD Serial No."><span className="font-mono" data-testid="unit-eq-serial">{unit.serialNo || "—"}</span></Field>
+          <Field label="RECD Model No."><span data-testid="unit-eq-recd-model">{unit.recdModelNo?.trim() || "—"}</span></Field>
+          <Field label="DG Make"><span data-testid="unit-eq-dg-make">{unit.dgMake?.trim() || "—"}</span></Field>
+          <Field label="DG Serial No."><span data-testid="unit-eq-dg-serial">{unit.dgSerialNo?.trim() || "—"}</span></Field>
+          <Field label="DG Model No."><span data-testid="unit-eq-dg-model">{unit.dgModelNo?.trim() || "—"}</span></Field>
+        </div>
+      </div>
 
       <div className="card p-4 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
         <Field label="Customer">{unit.order.customer.name}</Field>

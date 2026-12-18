@@ -54,7 +54,7 @@ export function reportEquipment(src: EquipmentSource): ReportEquipment | null {
     dgModelNo: effectiveDgModel(src.unit, src.site),
     dgSerialNo: clean(src.unit?.dgSerialNo) ?? clean(src.site?.dgSerialNo),
   };
-  // Only the values added with the New Order equipment fields decide whether the block exists; the serial and DG model were always on the report.
-  const hasNewValue = clean(src.unit?.recdUnitName) || eq.recdModelNo || clean(src.unit?.dgMake) || clean(src.unit?.dgModelNo) || clean(src.unit?.dgSerialNo) || clean(src.site?.dgMake) || clean(src.site?.dgSerialNo);
+  // Only the values added with the New Order equipment fields (including the unit's OWN KVA - not the catalogue capacity) decide whether the block exists; the serial and DG model were always on the report.
+  const hasNewValue = Number(src.unit?.kva ?? 0) > 0 || clean(src.unit?.recdUnitName) || eq.recdModelNo || clean(src.unit?.dgMake) || clean(src.unit?.dgModelNo) || clean(src.unit?.dgSerialNo) || clean(src.site?.dgMake) || clean(src.site?.dgSerialNo);
   return hasNewValue ? eq : null;
 }

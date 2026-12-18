@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { api } from "@/lib/apiClient";
@@ -9,6 +9,35 @@ import { useAuth } from "@/components/AuthContext";
 import { formatOptionalDate, formatOptionalRupees } from "@/lib/format";
 import { paiseToRupees, toHundredths } from "@recd/shared";
 import { recordedAmounts, recordedOrderTotals } from "@/lib/orderItems";
+
+/**
+ * Wraps a wide table: when it cannot fit, a visible scrollbar, a fade on the hidden side and a "scroll sideways" hint make it obvious that more columns
+ * exist (the six equipment columns must never be silently cut off).
+ */
+function ScrollHint({ children }: { children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => setMore(el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
+    update();
+    el.addEventListener("scroll", update);
+    window.addEventListener("resize", update);
+    return () => { el.removeEventListener("scroll", update); window.removeEventListener("resize", update); };
+  }, [children]);
+  return (
+    <div className="relative">
+      <div ref={ref} className="overflow-x-auto pb-2" style={{ scrollbarWidth: "auto" }} data-testid="order-detail-scroll">{children}</div>
+      {more && (
+        <>
+          <div className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-gradient-to-l from-white to-transparent" aria-hidden="true" />
+          <p className="mt-1 text-right text-xs font-medium text-[var(--theme-accent)]" data-testid="order-detail-scroll-hint">Scroll sideways to see all columns →</p>
+        </>
+      )}
+    </div>
+  );
+}
 
 /** Calculated amounts (paise) with exactly two decimals; "—" when the order does not record what they need. */
 const formatPaise = (paise: bigint | null) => (paise === null ? "—" : `₹${paiseToRupees(paise).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
@@ -130,7 +159,7 @@ export default function OrderDetailPage() {
   const siteMap = order.site ? mapsUrl(order.site.address, order.site.gpsLat, order.site.gpsLng) : null;
 
   return (
-    <div className="space-y-6 max-w-4xl" data-testid="order-detail-page">
+    <div className="space-y-6 max-w-7xl" data-testid="order-detail-page">
       <div className="flex items-start justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
@@ -176,23 +205,23 @@ export default function OrderDetailPage() {
           {/* Every item row of this order (one order, one PO): the order's own item first, then its additional rows. */}
           <div className="pt-2 border-t border-gray-100" data-testid="order-detail-items">
             <p className="text-xs text-gray-500 mb-1">Items on this order</p>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[1240px] text-sm">
+            <ScrollHint>
+              <table className="w-full min-w-[1000px] text-xs">
                 <thead>
                   <tr className="text-left text-xs text-gray-500">
-                    <th className="py-1 pr-3 font-medium">#</th>
-                    <th className="py-1 pr-3 font-medium">Quantity (Nos.)</th>
-                    <th className="py-1 pr-3 font-medium">Item / Product details</th>
-                    <th className="py-1 pr-3 text-right font-medium">Unit Rate</th>
-                    <th className="py-1 pr-3 text-right font-medium">Amount (Base Value)</th>
-                    <th className="py-1 pr-3 text-right font-medium">GST %</th>
-                    <th className="py-1 pr-3 text-right font-medium">GST Amount</th>
-                    <th className="py-1 pr-3 text-right font-medium">Total Net Amount</th>
-                    <th className="border-l border-gray-100 py-1 pl-3 pr-3 text-right font-medium">KVA</th>
-                    <th className="py-1 pr-3 font-medium">RECD Unit</th>
-                    <th className="py-1 pr-3 font-medium">RECD Model No.</th>
-                    <th className="py-1 pr-3 font-medium">DG Make</th>
-                    <th className="py-1 pr-3 font-medium">DG Serial No.</th>
+                    <th className="py-1 pr-2 font-medium">#</th>
+                    <th className="py-1 pr-2 font-medium">Quantity (Nos.)</th>
+                    <th className="py-1 pr-2 font-medium">Item / Product details</th>
+                    <th className="py-1 pr-2 text-right font-medium">Unit Rate</th>
+                    <th className="py-1 pr-2 text-right font-medium">Amount (Base Value)</th>
+                    <th className="py-1 pr-2 text-right font-medium">GST %</th>
+                    <th className="py-1 pr-2 text-right font-medium">GST Amount</th>
+                    <th className="py-1 pr-2 text-right font-medium">Total Net Amount</th>
+                    <th className="border-l border-gray-100 py-1 pl-2 pr-2 text-right font-medium">KVA</th>
+                    <th className="py-1 pr-2 font-medium">RECD Serial No.</th>
+                    <th className="py-1 pr-2 font-medium">RECD Model No.</th>
+                    <th className="py-1 pr-2 font-medium">DG Make</th>
+                    <th className="py-1 pr-2 font-medium">DG Serial No.</th>
                     <th className="py-1 font-medium">DG Model No.</th>
                   </tr>
                 </thead>
@@ -216,21 +245,21 @@ export default function OrderDetailPage() {
                         >
                           {ui === 0 && (
                             <>
-                              <td rowSpan={lines} className="py-1.5 pr-3 align-top text-gray-400">{i + 1}</td>
-                              <td rowSpan={lines} className="py-1.5 pr-3 align-top">{row.quantity}</td>
-                              <td rowSpan={lines} className="py-1.5 pr-3 align-top">{row.product.name} ({row.product.model})</td>
-                              <td rowSpan={lines} className="py-1.5 pr-3 align-top text-right whitespace-nowrap" data-testid={`order-detail-item-unit-rate-${i}`}>{formatPaise(toHundredths(row.unitRate))}</td>
-                              <td rowSpan={lines} className="py-1.5 pr-3 align-top text-right whitespace-nowrap" data-testid={`order-detail-item-value-${i}`}>{formatPaise(toHundredths(row.value))}</td>
-                              <td rowSpan={lines} className="py-1.5 pr-3 align-top text-right whitespace-nowrap" data-testid={`order-detail-item-gst-percent-${i}`}>{row.gstPercent === null ? "—" : `${Number(row.gstPercent)}%`}</td>
-                              <td rowSpan={lines} className="py-1.5 pr-3 align-top text-right whitespace-nowrap" data-testid={`order-detail-item-gst-amount-${i}`}>{formatPaise(row.gst)}</td>
-                              <td rowSpan={lines} className="py-1.5 pr-3 align-top text-right whitespace-nowrap" data-testid={`order-detail-item-net-amount-${i}`}>{formatPaise(row.net)}</td>
+                              <td rowSpan={lines} className="py-1.5 pr-2 align-top text-gray-400">{i + 1}</td>
+                              <td rowSpan={lines} className="py-1.5 pr-2 align-top">{row.quantity}</td>
+                              <td rowSpan={lines} className="py-1.5 pr-2 align-top">{row.product.name} ({row.product.model})</td>
+                              <td rowSpan={lines} className="py-1.5 pr-2 align-top text-right whitespace-nowrap" data-testid={`order-detail-item-unit-rate-${i}`}>{formatPaise(toHundredths(row.unitRate))}</td>
+                              <td rowSpan={lines} className="py-1.5 pr-2 align-top text-right whitespace-nowrap" data-testid={`order-detail-item-value-${i}`}>{formatPaise(toHundredths(row.value))}</td>
+                              <td rowSpan={lines} className="py-1.5 pr-2 align-top text-right whitespace-nowrap" data-testid={`order-detail-item-gst-percent-${i}`}>{row.gstPercent === null ? "—" : `${Number(row.gstPercent)}%`}</td>
+                              <td rowSpan={lines} className="py-1.5 pr-2 align-top text-right whitespace-nowrap" data-testid={`order-detail-item-gst-amount-${i}`}>{formatPaise(row.gst)}</td>
+                              <td rowSpan={lines} className="py-1.5 pr-2 align-top text-right whitespace-nowrap" data-testid={`order-detail-item-net-amount-${i}`}>{formatPaise(row.net)}</td>
                             </>
                           )}
-                          <td className="border-l border-gray-100 py-1.5 pl-3 pr-3 text-right whitespace-nowrap" data-testid={`order-unit-kva-${i}-${ui}`}>{kva > 0 ? kva.toLocaleString("en-IN") : "—"}</td>
-                          <td className="py-1.5 pr-3 break-words" data-testid="order-unit-name">{u?.recdUnitName || "—"}</td>
-                          <td className="py-1.5 pr-3 break-words" data-testid="order-unit-model">{u?.recdModelNo || "—"}</td>
-                          <td className="py-1.5 pr-3 break-words">{dg.make || "—"}</td>
-                          <td className="py-1.5 pr-3 font-mono text-xs break-words">{dg.serial || "—"}</td>
+                          <td className="border-l border-gray-100 py-1.5 pl-2 pr-2 text-right whitespace-nowrap" data-testid={`order-unit-kva-${i}-${ui}`}>{kva > 0 ? kva.toLocaleString("en-IN") : "—"}</td>
+                          <td className="py-1.5 pr-2 font-mono whitespace-nowrap" data-testid="order-unit-serial">{u?.serialNo || "—"}</td>
+                          <td className="py-1.5 pr-2 break-words" data-testid="order-unit-model">{u?.recdModelNo || "—"}</td>
+                          <td className="py-1.5 pr-2 break-words">{dg.make || "—"}</td>
+                          <td className="py-1.5 pr-2 font-mono text-xs break-words">{dg.serial || "—"}</td>
                           <td className="py-1.5 break-words">{dg.model || "—"}</td>
                         </tr>
                       );
@@ -238,7 +267,7 @@ export default function OrderDetailPage() {
                   })}
                 </tbody>
               </table>
-            </div>
+            </ScrollHint>
           </div>
           <div className="data-card-row">
             <span className="label">Total quantity</span>
