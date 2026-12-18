@@ -128,7 +128,7 @@ test("New Order and Edit Order render the SAME unit table: one per item, one lin
   assert.ok(labels.every((i) => i > 0) && [...labels].sort((a, b) => a - b).join() === labels.join(), "KVA, RECD Serial, RECD Model, DG Make, DG Serial, DG Model");
   assert.equal(cols.includes("RECD Unit"), false, "no RECD Unit box: KVA covers it");
   assert.match(table, /className="overflow-x-auto"[\s\S]*min-w-\[1000px\]/, "scrolls inside the card on narrow screens");
-  assert.match(table, /Number\(product\?\.capacityKva\)/, "KVA comes from the product's catalogue capacity");
+  assert.match(table, /Number\(itemKva\(product\)\)/, "the KVA hint comes from the product (its capacity, else the number in its item code)");
   assert.match(table, /placeholder=\{field === "kva" && capacity > 0 \? String\(capacity\) : placeholder\}/, "KVA is a box; the catalogue capacity is only its hint");
   assert.equal(/capacityKva: /.test(page.slice(page.indexOf("api(\"/orders\", {"), page.indexOf("setOpen(false)"))), false, "the order request does not carry a second capacity");
 });
@@ -380,4 +380,17 @@ test("New Order: the item's capacity fills each unit's KVA automatically; a KVA 
   const page = readFileSync(new URL("../src/app/orders/page.tsx", import.meta.url), "utf8");
   assert.match(page, /onChange=\{\(e\) => chooseProduct\(r\.key, e\.target\.value\)\}/, "the product picker fills the KVA");
   assert.match(page, /if \(r\.savedId !== undefined\) return \{ \.\.\.r, productId \}/, "a saved item's own values are left alone in Edit");
+});
+
+test("An item with no capacity gives its units the KVA written in its item code (then model, then name)", async () => {
+  const { itemKva } = await import("../src/lib/orderItems");
+  assert.equal(itemKva({ capacityKva: 500, itemCode: "IC_1000KVA" }), "500", "a saved capacity wins");
+  assert.equal(itemKva({ capacityKva: null, itemCode: "IC_1000KVA" }), "1000");
+  assert.equal(itemKva({ capacityKva: null, itemCode: "RECD-62.5 kva" }), "62.5");
+  assert.equal(itemKva({ capacityKva: null, itemCode: "380" }), "380", "an item code that is just a number");
+  assert.equal(itemKva({ capacityKva: "", itemCode: "X-1", model: "RM 750KVA", name: "n" }), "750", "falls back to the model");
+  assert.equal(itemKva({ capacityKva: null, itemCode: null, model: "M-1", name: "Supply of 125 KVA RECD" }), "125", "then the name");
+  assert.equal(itemKva({ capacityKva: null, itemCode: "ABC-12", model: "M-1", name: "Plain" }), "", "no KVA written: nothing is guessed");
+  assert.equal(itemKva({ capacityKva: null, itemCode: "0KVA" }), "");
+  assert.equal(itemKva(undefined), "");
 });

@@ -52,6 +52,23 @@ export const unitHasData = (u: UnitRow, autoKva = "") => Object.entries(u).some(
 export const resizeUnits = (units: UnitRow[], n: number): UnitRow[] =>
   n <= units.length ? units.slice(0, n) : [...units, ...Array.from({ length: n - units.length }, newUnitRow)];
 
+/**
+ * The KVA an item gives its units: its catalogue capacity when that is set, otherwise the number in its item code ("IC_1000KVA" -> 1000, "62.5 KVA" -> 62.5,
+ * or an item code that is just a number), otherwise the same pattern in its model or name. Returns "" when nothing gives a number.
+ */
+export const itemKva = (p: { capacityKva?: string | number | null; itemCode?: string | null; model?: string | null; name?: string | null } | undefined): string => {
+  if (!p) return "";
+  const fromCapacity = capacityText(p.capacityKva);
+  if (fromCapacity) return fromCapacity;
+  for (const text of [p.itemCode, p.model, p.name]) {
+    const t = (text ?? "").trim();
+    const m = t.match(/(\d+(?:\.\d+)?)\s*kva/i);
+    if (m && Number(m[1]) > 0) return capacityText(m[1]);
+    if (text === p.itemCode && /^\d+(?:\.\d+)?$/.test(t)) return capacityText(t);
+  }
+  return "";
+};
+
 /** The KVA text an item's catalogue capacity gives a unit ("" when the item has none): 1000, 62.5. */
 export const capacityText = (capacity: string | number | null | undefined): string => {
   const n = Number(capacity);

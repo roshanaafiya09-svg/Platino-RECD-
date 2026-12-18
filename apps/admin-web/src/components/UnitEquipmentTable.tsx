@@ -1,4 +1,4 @@
-import type { UnitRow } from "@/lib/orderItems";
+import { itemKva, type UnitRow } from "@/lib/orderItems";
 
 const COLS = [
   ["kva", "KVA", "KVA", "kva"],
@@ -15,12 +15,12 @@ const COLS = [
  */
 export function UnitEquipmentTable({ itemIndex, product, units, onChange }: {
   itemIndex: number;
-  product: { name: string; model: string; capacityKva?: string | number | null } | undefined;
+  product: { name: string; model: string; capacityKva?: string | number | null; itemCode?: string | null } | undefined;
   units: UnitRow[];
   onChange: (unitIndex: number, patch: Partial<UnitRow>) => void;
 }) {
   const ri = itemIndex;
-  const capacity = Number(product?.capacityKva);
+  const capacity = Number(itemKva(product));
   return (
     <div className="rounded-lg border border-gray-200 p-3 space-y-2" data-testid={`order-item-section-${ri}`}>
       <p className="text-xs font-semibold uppercase tracking-wide text-gray-600" data-testid={`order-item-heading-${ri}`}>
