@@ -152,7 +152,8 @@ function OrdersPageInner() {
       const initial = formFromOrder(order);
       draft.current = { form, items, newCustomer, newProduct };
       setForm((f) => ({ ...f, ...initial.head, allowDuplicatePo: false }));
-      setItems(initial.items);
+      // Edit gets the same KVA automation: a saved unit whose KVA is blank is filled from its item (saved only when the person saves the edit).
+      setItems(initial.items.map((r) => ({ ...r, units: autofillKva(r.units, null, itemKva(products.find((pr) => pr.id === r.productId))) })));
       setNewCustomer(false);
       setNewProduct(false);
       setSerialReason("");
@@ -180,12 +181,11 @@ function OrdersPageInner() {
   function updateItem(key: number, patch: Partial<ItemRow>) {
     setItems((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   }
-  /** Choosing an item fills the KVA of its units from the item's capacity (a KVA the person typed is kept). A saved item's own values are left alone. */
+  /** Choosing an item fills the KVA of its units (New Order and Edit Order alike) from the item's KVA; a KVA the person typed is kept. */
   function chooseProduct(key: number, productId: string) {
     setItems((prev) =>
       prev.map((r) => {
         if (r.key !== key) return r;
-        if (r.savedId !== undefined) return { ...r, productId };
         const capacityOf = (id: string) => itemKva(products.find((pr) => pr.id === id));
         return { ...r, productId, units: autofillKva(r.units, capacityOf(r.productId), capacityOf(productId)) };
       }),

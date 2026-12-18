@@ -379,7 +379,8 @@ test("New Order: the item's capacity fills each unit's KVA automatically; a KVA 
   assert.deepEqual(resizeUnitsWithKva(units, 1, 500).map((u) => u.kva), ["500"]);
   const page = readFileSync(new URL("../src/app/orders/page.tsx", import.meta.url), "utf8");
   assert.match(page, /onChange=\{\(e\) => chooseProduct\(r\.key, e\.target\.value\)\}/, "the product picker fills the KVA");
-  assert.match(page, /if \(r\.savedId !== undefined\) return \{ \.\.\.r, productId \}/, "a saved item's own values are left alone in Edit");
+  assert.match(page, /setItems\(initial\.items\.map\(\(r\) => \(\{ \.\.\.r, units: autofillKva\(r\.units, null, itemKva\(/, "Edit opens with blank KVA of saved units filled from their item");
+  assert.doesNotMatch(page, /r\.savedId !== undefined\) return \{ \.\.\.r, productId \}/, "changing the item of a saved line fills KVA too");
 });
 
 test("An item with no capacity gives its units the KVA written in its item code (then model, then name)", async () => {
